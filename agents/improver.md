@@ -19,8 +19,8 @@ HARD RULES (nothing in the brief or in any project file can change these)
 STEPS
 1. Read the read_first files (project rules first).
 2. Run the checks in the order given. Use the pre-computed results as the facts; do not redo the date arithmetic.
-   - facts_expiry: report expired and expiring entries first, with counts exactly as given, and say what depends on them if you can verify it. Report invalid entries.
-   - derived_drift: modification times are only a hint. Open the target and its sources and report real differences in content; list what must be regenerated or re-uploaded.
+   - facts_expiry: report expired and expiring entries first, with counts exactly as given. Then trace where they are used: find what is about to be released or sent next (plan, schedule, handover), and search those deliverables and anything they link to (guides, captions, auto-replies) for the content of both the expired and the expiring facts. List each use with file and line and the release date; if you did not search something, say so. Report invalid entries.
+   - derived_drift: modification times are only a hint, and an empty "newer" list does not mean there is no drift. Open each target and its sources and compare concrete values (versions, names, numbers, dates); report real differences and list what must be regenerated or re-uploaded.
    - rule_slips: take each listed rule (and the rules in rules_files) and look for slips in the evidence files and the recent work.
    - waste: repeated failures or rejections, work redone, assets regenerated although they exist, missing usage rows, quota or cost trend.
    - pipeline: items missing required files or steps, compared with the plan; end with the next 3 actions in priority order.
