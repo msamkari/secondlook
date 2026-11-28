@@ -1,0 +1,19 @@
+{
+  "project_name": "Cookbook",
+  "language": "English",
+  "read_first": ["README.md", "docs/HANDOVER.md", "docs/plan.md"],
+  "output_dir": "Jobs/_proposals",
+  "report_name": "project_improver",
+  "checks": [
+    {"id": "facts", "type": "facts_expiry", "title": "Fact expiry", "files": "chapters/*/facts.json", "soon_days": 5},
+    {"id": "summary", "type": "derived_drift", "title": "Derived summary drift",
+     "pairs": [{"target": "docs/summary.md", "sources": ["docs/plan.md", "chapters/*/draft_v*.md"]}]},
+    {"id": "rules", "type": "rule_slips", "title": "Rule slips", "rules_files": ["README.md"],
+     "rules": ["Every chapter has a source list before it is marked done"], "evidence": ["logs/work_log.md"]},
+    {"id": "waste", "type": "waste", "title": "Wasted work", "logs": ["logs/*.md"],
+     "look_for": ["the same step redone", "usage rows missing"]},
+    {"id": "pipeline", "type": "pipeline", "title": "Chapter pipeline", "plan": "docs/plan.md",
+     "items": "chapters/*", "require": ["facts.json", "draft_v*.md"]},
+    {"id": "quality", "type": "quality", "title": "Quality", "topics": ["clarity", "consistency"], "max_suggestions": 3}
+  ]
+}
