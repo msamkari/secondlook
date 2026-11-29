@@ -217,8 +217,9 @@ class ReportPath(Base):
 
 
 class Cli(Base):
-    def run_cli(self, *args):
-        return subprocess.run([sys.executable, "-X", "utf8", SCRIPT] + list(args), capture_output=True)
+    def run_cli(self, *args, **kw):
+        return subprocess.run([sys.executable, "-X", "utf8", kw.get("script", SCRIPT)] + list(args),
+                              capture_output=True, cwd=kw.get("cwd", self.tmp))
 
     def test_prints_json_and_writes_nothing(self):
         self.config(language="العربية")
@@ -239,6 +240,137 @@ class Cli(Base):
                 r = self.run_cli(*args)
                 self.assertEqual(r.returncode, 1)
                 self.assertNotIn(b"Traceback", r.stderr)
+
+
+    def test_preapproved_entry_is_confined_to_the_current_folder(self):
+        self.config()
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        self.assertEqual(self.run_cli(self.p, cwd=self.p).returncode, 0)
+        self.assertEqual(self.run_cli(".", cwd=self.p).returncode, 0)
+        cfg = os.path.join(self.p, "Jobs", "secondlook.config.json")
+        for args in ((self.p,), (".", "--config", cfg), (".", "--out", ".claude/commands")):
+            with self.subTest(args=args):
+                r = self.run_cli(*args, cwd=other)
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(r.stdout, b"")
+
+    def test_external_entry_takes_outside_paths_and_writes_nothing(self):
+        cfg = self.put("cfg.json", {"checks": [{"id": "q", "type": "quality", "topics": ["t"]}]}, base=self.tmp)
+        cwd = os.path.join(self.tmp, "cwd")
+        os.makedirs(cwd)
+        script = os.path.join(ROOT, "scripts", "improver_external.py")
+        before = self.snapshot()
+        r = self.run_cli(self.p, "--config", cfg, "--out", os.path.join(self.tmp, "o"), script=script, cwd=cwd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(before, self.snapshot())
+
+
+def make_dir_link(link, target):
+    if os.name == "nt":
+        return subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True).returncode == 0
+    os.symlink(target, link)
+    return True
+
+
+class RedTeamR1(Base):
+    QUALITY = {"id": "q", "type": "quality", "topics": ["t"]}
+
+    def patch(self, name, value):
+        self.addCleanup(setattr, improver, name, getattr(improver, name))
+        setattr(improver, name, value)
+
+    def cli_brief(self):
+        r = subprocess.run([sys.executable, "-X", "utf8", SCRIPT, "."], capture_output=True, cwd=self.p)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.decode("utf-8"))
+
+    def test_previous_report_ignores_links_and_future_dates(self):
+        self.config()
+        real = self.put("Jobs/_proposals/2030-06-01_SecondLook.md")
+        self.put("Jobs/_proposals/2099-01-01_secondlook.md")
+        self.assertTrue(self.brief()["previous_report"].endswith("2030-06-01_SecondLook.md"))
+        target = self.put("2030-06-02_secondlook.md", base=self.tmp)
+        try:
+            os.symlink(target, os.path.join(os.path.dirname(real), "2030-06-10_secondlook.md"))
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create a file link here")
+        self.assertTrue(self.brief()["previous_report"].endswith("2030-06-01_SecondLook.md"))
+
+    def test_output_dir_link_into_hidden_folder_is_refused(self):
+        os.makedirs(os.path.join(self.p, ".claude", "commands"))
+        os.makedirs(os.path.join(self.p, "Jobs"))
+        if not make_dir_link(os.path.join(self.p, "Jobs", "rep"), os.path.join(self.p, ".claude", "commands")):
+            self.skipTest("cannot create a link here")
+        for rel in ("Jobs/rep", "Jobs/rep/sub", "Jobs/CON", "NUL"):
+            with self.subTest(rel=rel):
+                self.config([self.QUALITY], output_dir=rel)
+                with self.assertRaises(improver.ConfigError):
+                    self.brief()
+
+    def test_device_name_pattern_does_not_stop_the_run(self):
+        self.config([{"id": "f", "type": "facts_expiry", "files": "NUL"}, self.QUALITY])
+        self.assertEqual(len(self.brief()["checks"]), 2)
+
+    def test_duplicate_keys_are_rejected(self):
+        self.config()
+        self.put("items/a/facts.json", '{"facts": [], "facts": []}')
+        self.assertIn("duplicate key", self.brief()["checks"][0]["data"]["invalid"][0]["why"])
+        self.put("Jobs/secondlook.config.json", '{"checks": [], "checks": []}')
+        with self.assertRaises(improver.ConfigError):
+            self.brief()
+
+    def test_deadline_marks_the_check_incomplete_even_when_warnings_are_full(self):
+        self.facts(fact("x", "2030-01-01", 1))
+        self.config([{"id": "w", "type": "waste", "logs": ["none%d" % i for i in range(5)]},
+                     {"id": "f", "type": "facts_expiry", "files": "items/*/facts.json"}])
+        self.patch("MAX_RESULTS", 3)
+        self.patch("MAX_SECONDS", -1)
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["f"])
+        self.assertEqual([c["complete"] for c in b["checks"]], [True, False])
+        self.assertGreater(b["warnings_not_shown"], 0)
+
+    def test_truncation_across_patterns_is_reported(self):
+        names = ["a/1.md", "a/2.md", "b/1.md", "b/2.md"]
+        for name in names:
+            self.put(name)
+        self.config([{"id": "q", "type": "quality", "topics": ["t"], "evidence": names}])
+        self.patch("MAX_MATCHES", 3)
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["q"])
+        self.assertTrue(any("more than 3" in w for w in b["warnings"]))
+
+    def test_surrogate_in_require_does_not_crash_and_is_cleaned(self):
+        self.put("items/a/x.md")
+        self.put("Jobs/secondlook.config.json",
+                 '{"checks":[{"id":"p","type":"pipeline","items":"items/*","require":["\\ud800\\u001b[31m"]}]}')
+        self.assertEqual(self.cli_brief()["checks"][0]["data"]["items_missing_files"][0]["missing"], ["[31m"])
+
+    def test_names_with_surrogates_or_controls_are_skipped(self):
+        made = 0
+        for bad in ("a\udc80.md", "a\nb.md"):
+            try:
+                self.put("ev/" + bad)
+                made += 1
+            except (OSError, ValueError):
+                pass
+        if not made:
+            self.skipTest("this system refuses such names")
+        self.config([{"id": "w", "type": "waste", "logs": ["ev/*.md"]}])
+        b = self.cli_brief()
+        self.assertEqual(b["checks"][0]["data"]["logs"], [])
+        self.assertEqual(b["incomplete_checks"], ["w"])
+
+    def test_text_fields_must_be_strings_and_missing_target_warns(self):
+        for checks, top in (([dict(self.QUALITY, title=["a"])], {}), ([dict(self.QUALITY, note={"a": 1})], {}),
+                            ([self.QUALITY], {"project_name": 5})):
+            self.config(checks, **top)
+            with self.assertRaises(improver.ConfigError):
+                self.brief()
+        self.put("s.md")
+        self.config([{"id": "d", "type": "derived_drift", "pairs": [{"target": "docs/*.md", "sources": ["s.md"]}]}])
+        self.assertTrue(any("not an existing file" in w for w in self.brief()["warnings"]))
 
 
 class Package(unittest.TestCase):

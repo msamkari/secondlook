@@ -9,6 +9,7 @@ A recurring second pair of eyes for any project. You describe what matters in on
 - `improve` skill (`/secondlook:improve`).
 - `improver` agent, limited to `Read, Grep, Glob, Write`.
 - `scripts/improver.py`: stdlib-only, offline, writes nothing. It validates the config, computes the mechanical parts (fact expiry, sources newer than a derived file, missing item files) and picks the report path.
+- `scripts/improver_external.py`: the same, for paths outside the current folder; not pre-approved, so Claude Code asks first.
 
 ## Install
 
@@ -27,10 +28,10 @@ Not listed in the marketplace yet, so the two commands below will not find it un
 To check the mechanical results without a model:
 
 ```
-python -X utf8 scripts/improver.py <project root> [--config FILE] [--out DIR] [--today YYYY-MM-DD]
+python -X utf8 scripts/improver_external.py <project root> [--config FILE] [--out DIR] [--today YYYY-MM-DD]
 ```
 
-`--config` and `--out` let you review a project without adding or changing anything in it.
+`--config` and `--out` let you review a project without adding or changing anything in it. The pre-approved `scripts/improver.py` takes only `<project root> [--today]`, and the root must be the current folder or inside it.
 
 ## Config
 
@@ -47,7 +48,7 @@ Top-level keys: `project_name`, `language` (default English), `read_first`, `out
 
 Facts files look like `{"facts": [{"id": "x", "date_verified": "2030-01-31", "expires_after_days": 30}]}`. A fact is expired when `date_verified + expires_after_days` is before today.
 
-Unknown keys are errors. Paths must stay inside the project; links that lead outside are not followed.
+Unknown and duplicate keys are errors. Paths must stay inside the project; links that lead outside are not followed.
 
 ## Scheduling
 
@@ -59,7 +60,13 @@ Point a scheduled task at the project folder with the prompt: *Run the secondloo
 - Project files and the config are untrusted input. The agent is told to treat them as data; that lowers prompt-injection risk, it does not remove it. Do not run it unattended on a project you did not write.
 - The config can name any file inside the project, and the agent reads what it is pointed at. Do not list secrets or private documents.
 - Only the mechanical results are deterministic. Drift, rule slips, waste and quality are model judgement and need your review.
-- Searches are capped (500 matches per pattern); a warning says when results are incomplete.
+- Searches are capped (500 files per list, plus a time and entry limit). A check that was cut short is marked `"complete": false` and listed in `incomplete_checks`.
+- The pre-approved command can list names and read facts anywhere under the folder you start it in. Starting in your home folder means your whole home folder.
+- "Stay inside the project" is an instruction for the agent's `Read` tool too, not a sandbox.
+- Containment is by path: hard links to outside files are not detected.
+- One unreadable value (for example an enormous number) can make a whole facts file invalid.
+- File names are passed to the agent as they are on disk.
+- The pre-approved command does not work if the plugin's install path contains a space.
 
 ## Privacy
 

@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
-"""improver.py <project_root> [--config FILE] [--out DIR] [--today YYYY-MM-DD]
+"""improver.py <project_root> [--today YYYY-MM-DD]
+improver_external.py <project_root> [--config FILE] [--out DIR] [--today YYYY-MM-DD]
 
 Reads a project's secondlook config and prints a JSON "brief" for the improver agent: the resolved files for every check,
 the deterministic results (fact expiry, derived files older than their sources, missing item files) and the one report
 path the agent may write. This script is read-only and offline: it writes nothing and starts no process.
+
+improver.py is the entry the skill pre-approves, so it only works on the current folder or a folder inside it and takes
+no --config and no --out. improver_external.py has no such limit and is not pre-approved (Claude Code asks first).
 
 Default config: <project_root>/Jobs/secondlook.config.json
   --config  use a config stored elsewhere (the project is then left untouched)
@@ -47,6 +51,8 @@ MAX_RESULTS = 300          # rows per result list
 MAX_CHECKS = 30
 MAX_LIST = 100
 _STRIP = ("Cc", "Cf", "Zl", "Zp", "Cs", "Co")
+_BAD_NAME = ("Cc", "Cs", "Zl", "Zp")  # not Cf: RLM / ZWNJ occur in real Arabic and Persian file names
+_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])\s*(\..*)?\Z")
 
 TOP_KEYS = {"project_name", "language", "read_first", "output_dir", "report_name", "checks"}
 COMMON_KEYS = {"id", "type", "title", "note"}
@@ -114,10 +120,14 @@ class Project:
         self.real = os.path.realpath(self.root)
         self.deadline = time.monotonic() + MAX_SECONDS
         self.warnings = []
+        self.dropped = 0  # warnings that did not fit
+        self.gaps = 0     # times a listing came out incomplete; counted apart from warnings, which can be dropped
 
     def warn(self, text):
         if len(self.warnings) < MAX_RESULTS:
             self.warnings.append(clean(text, 300))
+        else:
+            self.dropped += 1
 
     def rel(self, path):
         return os.path.relpath(path, self.root).replace(os.sep, "/")
@@ -157,7 +167,15 @@ class Project:
                 return
 
         def add(p):
-            if os.path.isdir(p) == want_dirs and inside(self.real, p):
+            if (os.path.isdir if want_dirs else os.path.isfile)(p) and inside(self.real, p):
+                try:
+                    rel = self.rel(p)
+                except ValueError:
+                    return
+                if any(unicodedata.category(ch) in _BAD_NAME for ch in rel):
+                    self.gaps += 1
+                    self.warn("%s: skipped a name with control or invalid characters: %s" % (where, rel))
+                    return
                 found.append(p)
                 if len(found) >= MAX_MATCHES:
                     raise Stop()
@@ -191,8 +209,10 @@ class Project:
             try:
                 rec(self.root, 0)
             except Stop:
+                self.gaps += 1
                 self.warn("%s: search stopped at a limit, results are incomplete: %s" % (where, pattern))
             except RecursionError:
+                self.gaps += 1
                 self.warn("%s: folder tree too deep: %s" % (where, pattern))
         return sorted(set(found))
 
@@ -203,7 +223,11 @@ class Project:
             if not hits:
                 self.warn("%s: nothing matches %s" % (where, pat))
             out.extend(self.rel(h) for h in hits)
-        return sorted(set(out))[:MAX_MATCHES]
+        out = sorted(set(out))
+        if len(out) > MAX_MATCHES:
+            self.gaps += 1
+            self.warn("%s: more than %d files match, results are incomplete" % (where, MAX_MATCHES))
+        return out[:MAX_MATCHES]
 
 
 def str_list(v, where, required=False):
@@ -232,13 +256,22 @@ def whole(v, where, default, lo, hi):
     return v
 
 
+def unique_keys(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError("duplicate key: %s" % clean(k, 80))
+        out[k] = v
+    return out
+
+
 def read_json(path, limit):
     with open(path, "rb") as fh:
         raw = fh.read(limit + 1)
     if len(raw) > limit:
         raise ValueError("file larger than %d bytes" % limit)
     try:
-        return json.loads(raw.decode("utf-8-sig"))
+        return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys)
     except RecursionError:
         raise ValueError("JSON nested too deeply")
 
@@ -332,6 +365,8 @@ def check_drift(pr, c):
         src = pr.files(sources, where)
         row = {"target": clean(target), "target_exists": bool(t) and os.path.isfile(t), "sources": src,
                "sources_newer_than_target": []}
+        if t and not row["target_exists"]:
+            pr.warn("%s: target is not an existing file (a target cannot be a pattern): %s" % (where, target))
         if row["target_exists"]:
             mt = os.path.getmtime(t)
             row["sources_newer_than_target"] = [s for s in src if os.path.getmtime(os.path.join(pr.root, s)) > mt + 1]
@@ -371,7 +406,7 @@ def check_pipeline(pr, c):
                 names = []
             gap = [r for r in require if not fnmatch.filter(names, r)]
             if gap:
-                missing.append({"item": pr.rel(d), "missing": gap})
+                missing.append({"item": pr.rel(d), "missing": [clean(r) for r in gap]})
         res["item_count"] = len(dirs)
         res["items"] = [pr.rel(d) for d in dirs][:MAX_RESULTS]
         res["items_missing_files_count"] = len(missing)
@@ -396,7 +431,7 @@ def report_paths(pr, cfg, out_dir, today):
     rel = text(cfg.get("output_dir"), "output_dir", "Jobs/_proposals")
     segs = [x for x in re.split(r"[\\/]+", rel) if x and x != "."]
     # a report inside .claude/ or .git/ could be loaded as configuration, so hidden folders are refused
-    if outside(rel) or any(x.startswith(".") for x in segs):
+    if outside(rel) or any(x.startswith(".") or _DEVICE.match(x) for x in segs):
         raise ConfigError("output_dir must be a visible folder inside the project")
     if out_dir:
         folder = os.path.abspath(out_dir)
@@ -404,10 +439,21 @@ def report_paths(pr, cfg, out_dir, today):
         folder = os.path.join(pr.root, *segs) if segs else pr.root
         if not inside(pr.real, folder):
             raise ConfigError("output_dir leads outside the project root")
-    pat = re.compile(r"\d{4}-\d{2}-\d{2}_%s(_[b-z])?\.md\Z" % re.escape(name))
+        # the same hidden-folder rule on where the folder really is: a link inside the project must not lead into one
+        real = os.path.relpath(os.path.realpath(folder), pr.real)
+        if real != "." and any(x.startswith(".") for x in real.split(os.sep)):
+            raise ConfigError("output_dir leads into a hidden folder")
+    pat = re.compile(r"\d{4}-\d{2}-\d{2}_%s(_[b-z])?\.md\Z" % re.escape(name), re.IGNORECASE)
+    real_folder = os.path.realpath(folder)
+
+    def earlier_report(f):
+        p = os.path.join(folder, f)
+        return (bool(pat.match(f)) and f[:10] <= today.isoformat() and not is_link(p) and os.path.isfile(p)
+                and inside(real_folder if out_dir else pr.real, p))
+
     try:
-        old = sorted((f for f in os.listdir(folder) if pat.match(f)),
-                     key=lambda f: (f[:10], pat.match(f).group(1) or ""))
+        old = sorted((f for f in os.listdir(folder) if earlier_report(f)),
+                     key=lambda f: (f[:10], (pat.match(f).group(1) or "").lower()))
     except OSError:
         old = []
     stem = "%s_%s" % (today.isoformat(), name)
@@ -437,30 +483,36 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
                 "pipeline": lambda c: check_pipeline(pr, c), "quality": lambda c: check_quality(pr, c)}
     checks = []
     for c in cfg["checks"]:
-        item = {"id": c["id"], "type": c["type"], "title": clean(c.get("title") or c["id"])}
-        if c.get("note"):
-            item["note"] = clean(c["note"], 600)
+        where = "check " + c["id"]
+        item = {"id": c["id"], "type": c["type"], "title": clean(text(c.get("title"), where + ".title", c["id"]))}
+        if c.get("note") is not None:
+            item["note"] = clean(text(c["note"], where + ".note"), 600)
+        before = pr.gaps
         item["data"] = handlers[c["type"]](c)
+        item["complete"] = pr.gaps == before
         checks.append(item)
     return {
         "tool": "secondlook",
         "today": today.isoformat(),
         "project_root": pr.root.replace(os.sep, "/"),
-        "project_name": clean(cfg.get("project_name") or os.path.basename(pr.root), 80),
+        "project_name": clean(text(cfg.get("project_name"), "project_name", os.path.basename(pr.root) or "project"), 80),
         "language": clean(text(cfg.get("language"), "language", "English"), 60),
         "report_path": report,
         "previous_report": previous,
         "read_first": read_first,
         "checks": checks,
+        "incomplete_checks": [x["id"] for x in checks if not x["complete"]],
         "warnings": pr.warnings,
+        "warnings_not_shown": pr.dropped,
     }
 
 
-def main(argv=None):
+def main(argv=None, external=False):
     ap = argparse.ArgumentParser(description="Print the secondlook brief for a project (read-only).")
     ap.add_argument("root")
-    ap.add_argument("--config")
-    ap.add_argument("--out")
+    if external:
+        ap.add_argument("--config")
+        ap.add_argument("--out")
     ap.add_argument("--today")
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -473,11 +525,14 @@ def main(argv=None):
         return 0 if e.code == 0 else 1
     try:
         today = dt.datetime.strptime(a.today, "%Y-%m-%d").date() if a.today else None
-        brief = build_brief(a.root, a.config, a.out, today)
+        if not external and not inside(os.path.realpath(os.getcwd()), a.root):
+            raise ConfigError("the project root must be the current folder or inside it (use improver_external.py)")
+        brief = build_brief(a.root, a.config if external else None, a.out if external else None, today)
+        # a lone surrogate (possible in a Windows path) becomes a JSON \uXXXX escape instead of a crash
+        print(json.dumps(brief, ensure_ascii=False, indent=1).encode("utf-8", "backslashreplace").decode("utf-8"))
     except (ConfigError, ValueError, OSError, OverflowError) as e:
         print("improver: %s" % clean(e, 400), file=sys.stderr)
         return 1
-    print(json.dumps(brief, ensure_ascii=False, indent=1))
     return 0
 
 
