@@ -10,6 +10,15 @@ A recurring second pair of eyes for any project. You describe what matters in on
 - `improver` agent, limited to `Read, Grep, Glob, Write`.
 - `scripts/improver.py`: stdlib-only, offline, writes nothing. It validates the config, computes the mechanical parts (fact expiry, sources newer than a derived file, missing item files) and picks the report path.
 
+## Install
+
+Not listed in the marketplace yet, so the two commands below will not find it until it is. Until then, load it locally: `claude --plugin-dir /path/to/secondlook`.
+
+```
+/plugin marketplace add msamkari/samkari-plugins
+/plugin install secondlook@samkari-plugins
+```
+
 ## Setup
 
 1. Copy `examples/secondlook.config.example.json` to `<project>/Jobs/secondlook.config.json` and edit it, or ask the skill to propose one.

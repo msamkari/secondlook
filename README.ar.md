@@ -10,6 +10,15 @@
 - وكيل `improver` أدواته `Read, Grep, Glob, Write` فقط.
 - `scripts/improver.py`: مكتبة بايثون القياسية فقط، بلا شبكة، وما يكتب أي ملف. يتحقق من الإعدادات ويحسب الأجزاء الآلية (صلاحية الحقائق، المصادر الأحدث من الملف المشتق، الملفات الناقصة) ويحدد مسار التقرير.
 
+## التثبيت
+
+لسا مو مدرج في الماركت بليس، فالأمرين تحت ما راح يلقونه قبل إدراجه. إلى ذاك الوقت حمّله محلياً: `claude --plugin-dir /path/to/secondlook`.
+
+```
+/plugin marketplace add msamkari/samkari-plugins
+/plugin install secondlook@samkari-plugins
+```
+
 ## الإعداد
 
 1. انسخ `examples/secondlook.config.example.json` إلى `<المشروع>/Jobs/secondlook.config.json` وعدّله، أو اطلب من الـskill يقترح لك واحد.
