@@ -1,4 +1,4 @@
-# project-improver
+# tuneup
 
 [English](README.md)
 
@@ -6,14 +6,14 @@
 
 ## المكوّنات
 
-- skill اسمه `improve` (‏`/project-improver:improve`).
+- skill اسمه `improve` (‏`/tuneup:improve`).
 - وكيل `improver` أدواته `Read, Grep, Glob, Write` فقط.
 - `scripts/improver.py`: مكتبة بايثون القياسية فقط، بلا شبكة، وما يكتب أي ملف. يتحقق من الإعدادات ويحسب الأجزاء الآلية (صلاحية الحقائق، المصادر الأحدث من الملف المشتق، الملفات الناقصة) ويحدد مسار التقرير.
 
 ## الإعداد
 
-1. انسخ `examples/improver.config.example.json` إلى `<المشروع>/Jobs/improver.config.json` وعدّله، أو اطلب من الـskill يقترح لك واحد.
-2. شغّل `/project-improver:improve`. التقرير ينحفظ في `Jobs/_proposals/<التاريخ>_project_improver.md` وما يستبدل ملفاً موجوداً.
+1. انسخ `examples/tuneup.config.example.json` إلى `<المشروع>/Jobs/tuneup.config.json` وعدّله، أو اطلب من الـskill يقترح لك واحد.
+2. شغّل `/tuneup:improve`. التقرير ينحفظ في `Jobs/_proposals/<التاريخ>_tuneup.md` وما يستبدل ملفاً موجوداً.
 
 لفحص النتائج الآلية بدون نموذج:
 
@@ -42,7 +42,7 @@ python -X utf8 scripts/improver.py <مسار المشروع> [--config ملف] [
 
 ## الجدولة
 
-اربط مهمة مجدولة بمجلد المشروع، ونصها: *شغّل skill ‏improve من project-improver واعرض أهم 3 مقترحات. لا تطبّق شي.* التشغيل المجدول يستهلك من خطتك مثل أي جلسة.
+اربط مهمة مجدولة بمجلد المشروع، ونصها: *شغّل skill ‏improve من tuneup واعرض أهم 3 مقترحات. لا تطبّق شي.* التشغيل المجدول يستهلك من خطتك مثل أي جلسة.
 
 ## الحدود (اقرأها قبل الاعتماد)
 

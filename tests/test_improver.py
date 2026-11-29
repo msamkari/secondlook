@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
     def config(self, checks=None, **top):
         cfg = dict(top)
         cfg["checks"] = checks or [{"id": "f", "type": "facts_expiry", "files": "items/*/facts.json"}]
-        return self.put("Jobs/improver.config.json", cfg)
+        return self.put("Jobs/tuneup.config.json", cfg)
 
     def brief(self, **kw):
         kw.setdefault("today", TODAY)
@@ -141,7 +141,7 @@ class OtherChecks(Base):
 
 class Config(Base):
     def bad(self, cfg):
-        self.put("Jobs/improver.config.json", cfg)
+        self.put("Jobs/tuneup.config.json", cfg)
         with self.assertRaises(improver.ConfigError):
             self.brief()
 
@@ -198,13 +198,13 @@ class ReportPath(Base):
     def test_default_never_overwrites_and_finds_previous(self):
         self.config()
         b = self.brief()
-        self.assertTrue(b["report_path"].endswith("proj/Jobs/_proposals/2030-06-15_project_improver.md"))
+        self.assertTrue(b["report_path"].endswith("proj/Jobs/_proposals/2030-06-15_tuneup.md"))
         self.assertIsNone(b["previous_report"])
-        self.put("Jobs/_proposals/2030-06-15_project_improver.md")
+        self.put("Jobs/_proposals/2030-06-15_tuneup.md")
         self.put("Jobs/_proposals/2030-06-01_other_improver.md")
         b = self.brief()
-        self.assertTrue(b["report_path"].endswith("2030-06-15_project_improver_b.md"))
-        self.assertTrue(b["previous_report"].endswith("2030-06-15_project_improver.md"))
+        self.assertTrue(b["report_path"].endswith("2030-06-15_tuneup_b.md"))
+        self.assertTrue(b["previous_report"].endswith("2030-06-15_tuneup.md"))
 
     def test_external_config_and_out_leave_project_untouched(self):
         cfg = self.put("cfg.json", {"checks": [{"id": "q", "type": "quality", "topics": ["t"]}]}, base=self.tmp)
@@ -262,7 +262,7 @@ class Package(unittest.TestCase):
         self.assertIn("\n%s <project root>\n" % cmd, s)
 
     def test_example_config_loads(self):
-        improver.load_config(os.path.join(ROOT, "examples", "improver.config.example.json"))
+        improver.load_config(os.path.join(ROOT, "examples", "tuneup.config.example.json"))
 
 
 if __name__ == "__main__":

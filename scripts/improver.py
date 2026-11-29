@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """improver.py <project_root> [--config FILE] [--out DIR] [--today YYYY-MM-DD]
 
-Reads a project's improver config and prints a JSON "brief" for the improver agent: the resolved files for every check,
+Reads a project's tuneup config and prints a JSON "brief" for the improver agent: the resolved files for every check,
 the deterministic results (fact expiry, derived files older than their sources, missing item files) and the one report
 path the agent may write. This script is read-only and offline: it writes nothing and starts no process.
 
-Default config: <project_root>/Jobs/improver.config.json
+Default config: <project_root>/Jobs/tuneup.config.json
   --config  use a config stored elsewhere (the project is then left untouched)
   --out     directory for the report, chosen by the person running it (may be outside the project)
   --today   date used for expiry and for the report name (default: today)
@@ -15,7 +15,7 @@ Config keys (unknown keys are errors, so a typo never silently drops a check):
   language       language of the report (default "English")
   read_first     list of files the agent reads before anything else
   output_dir     directory inside the project for reports (default "Jobs/_proposals")
-  report_name    file name stem, letters/digits/_/- (default "project_improver")
+  report_name    file name stem, letters/digits/_/- (default "tuneup")
   checks         list of {"id", "type", "title"?, "note"?, ...type fields}
       facts_expiry   files (glob), soon_days (default 5)
       derived_drift  pairs: [{"target": file, "sources": [files or globs]}]
@@ -37,7 +37,7 @@ import sys
 import time
 import unicodedata
 
-CONFIG_REL = os.path.join("Jobs", "improver.config.json")
+CONFIG_REL = os.path.join("Jobs", "tuneup.config.json")
 MAX_CONFIG_BYTES = 200000
 MAX_JSON_BYTES = 2000000
 MAX_MATCHES = 500          # files listed per glob
@@ -247,7 +247,7 @@ def load_config(path):
     try:
         cfg = read_json(path, MAX_CONFIG_BYTES)
     except FileNotFoundError:
-        raise ConfigError("config not found: %s (copy examples/improver.config.example.json and edit it)" % path)
+        raise ConfigError("config not found: %s (copy examples/tuneup.config.example.json and edit it)" % path)
     except (OSError, ValueError) as e:
         raise ConfigError("config unreadable: %s" % clean(e))
     if not isinstance(cfg, dict):
@@ -390,7 +390,7 @@ def check_quality(pr, c):
 
 def report_paths(pr, cfg, out_dir, today):
     """(report path, previous report or None). Never returns an existing file."""
-    name = cfg.get("report_name", "project_improver")
+    name = cfg.get("report_name", "tuneup")
     if not isinstance(name, str) or not re.match(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z", name):
         raise ConfigError("report_name must be letters, digits, _ or - (max 64)")
     rel = text(cfg.get("output_dir"), "output_dir", "Jobs/_proposals")
@@ -443,7 +443,7 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
         item["data"] = handlers[c["type"]](c)
         checks.append(item)
     return {
-        "tool": "project-improver",
+        "tool": "tuneup",
         "today": today.isoformat(),
         "project_root": pr.root.replace(os.sep, "/"),
         "project_name": clean(cfg.get("project_name") or os.path.basename(pr.root), 80),
@@ -457,7 +457,7 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Print the improver brief for a project (read-only).")
+    ap = argparse.ArgumentParser(description="Print the tuneup brief for a project (read-only).")
     ap.add_argument("root")
     ap.add_argument("--config")
     ap.add_argument("--out")

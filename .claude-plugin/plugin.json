@@ -1,10 +1,10 @@
 {
-  "name": "project-improver",
+  "name": "tuneup",
   "version": "0.1.0",
   "description": "A recurring second pair of eyes for any project: a config-driven, read-only reviewer that checks expiring facts, derived-file drift, rule slips, waste, pipeline gaps and quality, and writes one ranked proposals report. It never applies, publishes or spends.",
   "license": "MIT",
-  "homepage": "https://github.com/msamkari/project-improver",
-  "repository": "https://github.com/msamkari/project-improver",
+  "homepage": "https://github.com/msamkari/tuneup",
+  "repository": "https://github.com/msamkari/tuneup",
   "keywords": ["review", "project-health", "continuity", "agent"],
   "author": { "name": "msamkari", "url": "https://github.com/msamkari" }
 }
