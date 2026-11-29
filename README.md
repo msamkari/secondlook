@@ -1,4 +1,4 @@
-# tuneup
+# secondlook
 
 [العربية](README.ar.md)
 
@@ -6,14 +6,14 @@ A recurring second pair of eyes for any project. You describe what matters in on
 
 ## What you get
 
-- `improve` skill (`/tuneup:improve`).
+- `improve` skill (`/secondlook:improve`).
 - `improver` agent, limited to `Read, Grep, Glob, Write`.
 - `scripts/improver.py`: stdlib-only, offline, writes nothing. It validates the config, computes the mechanical parts (fact expiry, sources newer than a derived file, missing item files) and picks the report path.
 
 ## Setup
 
-1. Copy `examples/tuneup.config.example.json` to `<project>/Jobs/tuneup.config.json` and edit it, or ask the skill to propose one.
-2. Run `/tuneup:improve`. The report goes to `Jobs/_proposals/<date>_tuneup.md` and never replaces an existing file.
+1. Copy `examples/secondlook.config.example.json` to `<project>/Jobs/secondlook.config.json` and edit it, or ask the skill to propose one.
+2. Run `/secondlook:improve`. The report goes to `Jobs/_proposals/<date>_secondlook.md` and never replaces an existing file.
 
 To check the mechanical results without a model:
 
@@ -42,7 +42,7 @@ Unknown keys are errors. Paths must stay inside the project; links that lead out
 
 ## Scheduling
 
-Point a scheduled task at the project folder with the prompt: *Run the tuneup improve skill and report the top 3 proposals. Do not apply anything.* Scheduled runs use your plan's usage like any other session.
+Point a scheduled task at the project folder with the prompt: *Run the secondlook improve skill and report the top 3 proposals. Do not apply anything.* Scheduled runs use your plan's usage like any other session.
 
 ## Limits (read before trusting it)
 

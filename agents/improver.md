@@ -1,6 +1,6 @@
 ---
 name: improver
-description: Read-only quality and efficiency reviewer for any project that has a tuneup config. Reads the brief printed by the tuneup script, checks fact expiry, derived-file drift, rule slips, waste, pipeline gaps and quality, and writes ONE ranked proposals report. Never edits deliverables, never publishes, never spends. Needs the brief; the tuneup "improve" skill provides it.
+description: Read-only quality and efficiency reviewer for any project that has a secondlook config. Reads the brief printed by the secondlook script, checks fact expiry, derived-file drift, rule slips, waste, pipeline gaps and quality, and writes ONE ranked proposals report. Never edits deliverables, never publishes, never spends. Needs the brief; the secondlook "improve" skill provides it.
 tools: Read, Grep, Glob, Write
 ---
 

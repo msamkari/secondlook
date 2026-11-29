@@ -3,7 +3,7 @@
   "language": "English",
   "read_first": ["README.md", "docs/HANDOVER.md", "docs/plan.md"],
   "output_dir": "Jobs/_proposals",
-  "report_name": "tuneup",
+  "report_name": "secondlook",
   "checks": [
     {"id": "facts", "type": "facts_expiry", "title": "Fact expiry", "files": "chapters/*/facts.json", "soon_days": 5},
     {"id": "summary", "type": "derived_drift", "title": "Derived summary drift",
