@@ -13,7 +13,7 @@ A recurring second pair of eyes for any project. You describe what matters in on
 
 ## Install
 
-Not listed in the marketplace yet, so the two commands below will not find it until it is. Until then, load it locally: `claude --plugin-dir /path/to/secondlook`.
+Install from the marketplace (to try it without installing: `claude --plugin-dir /path/to/secondlook`).
 
 ```
 /plugin marketplace add msamkari/samkari-plugins

@@ -13,7 +13,7 @@
 
 ## التثبيت
 
-لسا مو مدرج في الماركت بليس، فالأمرين تحت ما راح يلقونه قبل إدراجه. إلى ذاك الوقت حمّله محلياً: `claude --plugin-dir /path/to/secondlook`.
+ثبّته من الماركت بليس (وللتجربة بدون تثبيت: `claude --plugin-dir /path/to/secondlook`).
 
 ```
 /plugin marketplace add msamkari/samkari-plugins
