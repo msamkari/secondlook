@@ -52,7 +52,9 @@ MAX_CHECKS = 30
 MAX_LIST = 100
 _STRIP = ("Cc", "Cf", "Zl", "Zp", "Cs", "Co")
 _BAD_NAME = ("Cc", "Cs", "Zl", "Zp")  # not Cf: RLM / ZWNJ occur in real Arabic and Persian file names
-_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])\s*(\..*)?\Z")
+# Windows reserved device names (also with superscript digits, CONIN$ and CONOUT$), with or without extension, dot or space
+_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*(\..*)?\Z")
+MAX_LINKS_NAMED = 5        # skipped links named in one warning
 
 TOP_KEYS = {"project_name", "language", "read_first", "output_dir", "report_name", "checks"}
 COMMON_KEYS = {"id", "type", "title", "note"}
@@ -122,6 +124,7 @@ class Project:
         self.warnings = []
         self.dropped = 0  # warnings that did not fit
         self.gaps = 0     # times a listing came out incomplete; counted apart from warnings, which can be dropped
+        self.linked = set()  # links already named in a warning
 
     def warn(self, text):
         if len(self.warnings) < MAX_RESULTS:
@@ -150,7 +153,7 @@ class Project:
             self.warn("%s: pattern outside the project root ignored: %s" % (where, pattern))
             return []
         segs = [x for x in re.split(r"[\\/]+", pattern) if x and x != "."]
-        found, seen = [], [0]
+        found, seen, bad, links = [], [0], set(), []
 
         class Stop(Exception):
             pass
@@ -164,10 +167,23 @@ class Project:
                             raise Stop()
                         yield e
             except OSError:
+                if d not in bad:  # an unreadable folder is a gap, never a silent "nothing here"
+                    bad.add(d)
+                    self.gaps += 1
+                    self.warn("%s: folder could not be read, results are incomplete: %s" % (where, self.rel(d)))
                 return
 
+        def skip_link(p):
+            if p not in self.linked:
+                self.linked.add(p)
+                links.append(p)
+
         def add(p):
-            if (os.path.isdir if want_dirs else os.path.isfile)(p) and inside(self.real, p):
+            if (os.path.isdir if want_dirs else os.path.isfile)(p):
+                if not inside(self.real, p):
+                    if is_link(p):
+                        skip_link(p)
+                    return
                 try:
                     rel = self.rel(p)
                 except ValueError:
@@ -192,6 +208,8 @@ class Project:
                         add(e.path)
                     if e.is_dir(follow_symlinks=False) and not is_link(e.path):
                         rec(e.path, i)
+                    elif e.is_dir() and is_link(e.path):
+                        skip_link(e.path)
                 return
             if re.search(r"[*?\[]", seg):
                 names = [e.path for e in entries(d)
@@ -202,8 +220,11 @@ class Project:
             for p in names:
                 if last:
                     add(p)
-                elif os.path.isdir(p) and not is_link(p):
-                    rec(p, i + 1)
+                elif os.path.isdir(p):
+                    if is_link(p):
+                        skip_link(p)
+                    else:
+                        rec(p, i + 1)
 
         if segs and os.path.isdir(self.root):
             try:
@@ -214,7 +235,17 @@ class Project:
             except RecursionError:
                 self.gaps += 1
                 self.warn("%s: folder tree too deep: %s" % (where, pattern))
+        if links:
+            named = ", ".join(self.rel(x) for x in links[:MAX_LINKS_NAMED])
+            more = " (and %d more)" % (len(links) - MAX_LINKS_NAMED) if len(links) > MAX_LINKS_NAMED else ""
+            self.warn("%s: links are never followed; skipped %d: %s%s" % (where, len(links), named, more))
         return sorted(set(found))
+
+    def cut(self, where, label, total):
+        """A result list cut by the row cap is a gap: the check is incomplete (the count stays exact)."""
+        if total > MAX_RESULTS:
+            self.gaps += 1
+            self.warn("%s: %s shows %d of %d rows, results are incomplete" % (where, label, MAX_RESULTS, total))
 
     def files(self, patterns, where):
         out = []
@@ -276,7 +307,10 @@ def read_json(path, limit):
         raise ValueError("JSON nested too deeply")
 
 
-def load_config(path):
+def load_config(path, real_root=None):
+    """With real_root the file must really live inside it: a link (or a folder link on the way) leading out is refused."""
+    if real_root is not None and not inside(real_root, path):
+        raise ConfigError("config leads outside the project root through a link: %s" % CONFIG_REL.replace(os.sep, "/"))
     try:
         cfg = read_json(path, MAX_CONFIG_BYTES)
     except FileNotFoundError:
@@ -349,6 +383,7 @@ def check_facts(pr, c, today):
         rows.sort(key=lambda r: (r.get("expires") or "", r["file"], r["id"] or ""))
         res[key + "_count"] = len(rows)
         res[key] = rows[:MAX_RESULTS]
+        pr.cut(where, key, len(rows))
     return res
 
 
@@ -398,12 +433,16 @@ def check_pipeline(pr, c):
     require = str_list(c.get("require"), where + ".require")
     if c.get("items") is not None:
         dirs = pr.glob(text(c["items"], where + ".items"), where, want_dirs=True)
-        missing = []
+        missing, unreadable = [], []
         for d in dirs:
             try:
                 names = os.listdir(d)
             except OSError:
-                names = []
+                # not "missing files": the folder could not be looked at, so the check is incomplete
+                pr.gaps += 1
+                pr.warn("%s: item folder could not be read, results are incomplete: %s" % (where, pr.rel(d)))
+                unreadable.append(pr.rel(d))
+                continue
             gap = [r for r in require if not fnmatch.filter(names, r)]
             if gap:
                 missing.append({"item": pr.rel(d), "missing": [clean(r) for r in gap]})
@@ -411,6 +450,11 @@ def check_pipeline(pr, c):
         res["items"] = [pr.rel(d) for d in dirs][:MAX_RESULTS]
         res["items_missing_files_count"] = len(missing)
         res["items_missing_files"] = missing[:MAX_RESULTS]
+        res["items_unreadable_count"] = len(unreadable)
+        res["items_unreadable"] = unreadable[:MAX_RESULTS]
+        pr.cut(where, "items", len(dirs))
+        pr.cut(where, "items_missing_files", len(missing))
+        pr.cut(where, "items_unreadable", len(unreadable))
     elif require or plan is None:
         raise ConfigError(where + " needs a plan or an items glob")
     return res
@@ -435,6 +479,10 @@ def report_paths(pr, cfg, out_dir, today):
         raise ConfigError("output_dir must be a visible folder inside the project")
     if out_dir:
         folder = os.path.abspath(out_dir)
+        # the same hidden-folder rule as output_dir, on the path as given and on where it really leads
+        for form in (folder, os.path.realpath(folder)):
+            if any(x.startswith(".") for x in re.split(r"[\\/]+", os.path.splitdrive(form)[1])):
+                raise ConfigError("--out must be a visible folder (no path segment may start with a dot)")
     else:
         folder = os.path.join(pr.root, *segs) if segs else pr.root
         if not inside(pr.real, folder):
@@ -470,8 +518,7 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
     if not os.path.isdir(root):
         raise ConfigError("project root not found: %s" % root)
     pr = Project(root)
-    config_path = config_path or os.path.join(pr.root, CONFIG_REL)
-    cfg = load_config(config_path)
+    cfg = load_config(config_path, None) if config_path else load_config(os.path.join(pr.root, CONFIG_REL), pr.real)
     report, previous = report_paths(pr, cfg, out_dir, today)
     read_first = []
     for rel in str_list(cfg.get("read_first"), "read_first"):
@@ -515,8 +562,8 @@ def main(argv=None, external=False):
         ap.add_argument("--out")
     ap.add_argument("--today")
     try:
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stderr.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     except (AttributeError, ValueError):
         pass
     try:
