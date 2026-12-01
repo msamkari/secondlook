@@ -33,19 +33,28 @@ Paths in the config must stay inside the project root. Exit 0 = brief printed, 1
 Links (symlinks, junctions) found while searching are never followed or listed, inside the project or out. They are named
 in one warning per check and do not make the check incomplete. The default config and output_dir may not lead outside the
 project through a link. --out: below the project root no segment may start with a dot; elsewhere only .claude and .git
-folders are refused (both also after resolving links); on Windows a device name (NUL, COM1, COM1: ...) is refused.
+folders are refused (both also after resolving links); on Windows a device name (NUL, COM1, COM1: ...) and the
+\\.\ and \\?\ prefixes are refused (\\?\ is allowed only before a drive letter or UNC\).
 "complete": false on a check means the listing may miss things: a folder or file could not be read, a search hit its count
 (more than 500 hits), entry or time limit, a result list was cut by the row cap (the counts stay exact), or a name was
 skipped as invalid. It is listed in incomplete_checks and the check carries "incomplete_reasons" (up to 3, kept even when
 the warning list is full). Facts files that are invalid or too large are listed under "invalid" with a reason; invalid files
 alone do not make the check incomplete, but a cut "invalid" list (more than 300 rows) does. A failing listing of the
 previous-report folder gives one warning and no incomplete check. The JSON is printed compactly with the completeness
-fields (incomplete_checks, warnings_not_shown, warnings_summary) first, so a cut at the end cannot hide them.
+fields (incomplete_checks, warnings_not_shown, warnings_summary) first, then previous_report_unknown (true when the
+previous-report folder could not be listed) and incomplete_reasons (check id -> up to 2 reasons of 120 characters, for the
+first 5 incomplete checks; the full reasons stay on each check), so a cut at the end cannot hide them. A search that stopped
+at a limit keeps the hits found before it stopped (up to 500) and does not also warn "nothing matches".
 
 Known limits: a project reached through a junction inside the current folder is refused by improver.py (use
 improver_external.py); a folder can change between the check and the use (race); cloud placeholder reparse points are read
 and may start a sync; hard links are not detected; one bad value can invalidate a whole facts file; what Claude Code
 pre-approves for path forms or shell redirection around the pre-approved command is decided by Claude Code, not here.
+Also: the 60 s deadline covers only the glob searches; the pipeline folder listings and the facts file parsing are not bounded
+in time. Raw file and folder names and paths (items, evidence, logs, sources, facts file names, project_root, report_path)
+are passed as they are on disk; only items_unreadable and config-sourced fields are cleaned. There is no cap on the total
+output size. --out does not refuse .github, .vscode or .config folders outside the project (below the project root every dot
+segment is refused). An explicit in-project link given as a drift target or read_first path is still read.
 """
 import argparse
 import datetime as dt

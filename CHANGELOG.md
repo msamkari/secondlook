@@ -41,3 +41,19 @@ Fixes after the third adversarial review (unit tests only; not re-attacked yet):
 - Known limits unchanged or new: no total size limit on the brief (each list up to 500 rows; a very large brief can still be cut, now at the tail); `.github`, `.vscode` and `.config` are not refused for `--out`; a link given as a single explicit path (drift target, `read_first`) that stays inside the project is still read; the device rule for `--out` applies on Windows only.
 
 Known limits: hard links are not detected; one unreadable value can invalidate a whole facts file; config text reaches the agent and only its instructions hold it back; file names are passed as they are on disk (format characters included); the pre-approved command fails when the plugin path contains a space.
+
+
+Fixes after the fourth adversarial review (unit tests only; not re-attacked yet):
+
+- RT4-1: `--out` also refuses the `//?/` prefix and its backslash form on Windows (named pipes, GLOBALROOT ...), unless a drive letter (`//?/C:/...`) or `UNC/` follows; same message and exit code as the `//./` refusal. The refusal now happens before the path is resolved.
+- RT4-6: the brief carries `previous_report_unknown` (true when the previous-report folder could not be listed) and a top-level `incomplete_reasons` map (check id to up to 2 reasons of 120 characters, first 5 incomplete checks) right after the completeness fields. Every existing key and the per-check `incomplete_reasons` are unchanged. SKILL step 4 and the agent text mention the new fields.
+- RT4-3: a search that stopped at a limit keeps the hits found before it stopped (up to 500; wildcard segments add hits as found) and no longer also warns "nothing matches". No limit value changed.
+- RT4-2: a unit test with a mocked directory entry covers the `try/except` around `is_dir` in the `**` walk (checked by hand: it fails when the `try/except` is removed); the code carries a comment that it is defensive (POSIX file systems without d_type).
+
+Known limits (documented, behaviour unchanged):
+
+- RT4-4: the 60 s deadline covers only the glob searches; pipeline folder listings and facts file parsing are not bounded in time.
+- RT4-5: raw file and folder names and paths (items, evidence, logs, sources, facts file names, `project_root`, `report_path`) are passed as they are on disk; only `items_unreadable` and config-sourced fields are cleaned.
+- There is no cap on the total output size; the completeness fields and the new fields come first, so a cut hides only lists.
+- `--out` does not refuse `.github`, `.vscode` or `.config` folders outside the project (below the project root every dot segment is refused).
+- An explicit in-project link given as a drift `target` or a `read_first` path is still read.
