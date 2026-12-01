@@ -73,6 +73,8 @@ _BAD_NAME = ("Cc", "Cs", "Zl", "Zp")  # not Cf: RLM / ZWNJ occur in real Arabic 
 _DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*([.:].*)?\Z")
 MAX_LINKS_NAMED = 5        # skipped links named in one warning
 MAX_REASONS = 3            # incomplete reasons kept inside one check
+MAX_TOP_REASON_CHECKS = 5  # checks shown in the top-level incomplete_reasons map
+MAX_TOP_REASONS = 2        # reasons per check in that map (each cut to 120 characters)
 _CONFIG_DIRS = (".claude", ".git")  # folders a report must never be written into, wherever they are
 
 TOP_KEYS = {"project_name", "language", "read_first", "output_dir", "report_name", "checks"}
@@ -140,6 +142,9 @@ def has_device(text_path):
     """True when a path segment is a Windows reserved device name (NUL, COM1, COM1:, CONIN$ ...) or the \\\\.\\ prefix."""
     if re.match(r"[\\/]{2}\.[\\/]", text_path):
         return True
+    # the \\?\ prefix reaches the same namespaces (pipe, GLOBALROOT ...): only a drive letter or UNC after it is a file path
+    if re.match(r"[\\/]{2}\?[\\/]", text_path) and not re.match(r"[\\/]{2}\?[\\/]([A-Za-z]:([\\/]|\Z)|UNC[\\/])", text_path, re.I):
+        return True
     return any(_DEVICE.match(x) for x in re.split(r"[\\/]+", text_path))
 
 
@@ -179,6 +184,8 @@ class Project:
         self.dropped = 0  # warnings that did not fit
         self.gaps = 0     # times a listing came out incomplete; counted apart from warnings, which can be dropped
         self.linked = set()  # (check, link) pairs already named in a warning
+        self.stopped = False  # the last glob() stopped at a limit
+        self.previous_unknown = False  # the previous-report folder could not be listed
         self.reasons = []    # why the current check is incomplete; kept apart from warnings, which can be dropped
 
     def warn(self, text):
@@ -216,7 +223,8 @@ class Project:
             self.warn("%s: pattern outside the project root ignored: %s" % (where, pattern))
             return []
         segs = [x for x in re.split(r"[\\/]+", pattern) if x and x != "."]
-        found, seen, bad, links = [], [0], set(), []
+        self.stopped = False
+        found, seen, bad, links =[], [0], set(), []
 
         class Stop(Exception):
             pass
@@ -278,19 +286,13 @@ class Project:
                         add(e.path)
                     try:
                         is_folder = e.is_dir(follow_symlinks=False)
-                    except OSError:
+                    except OSError:  # defensive: POSIX file systems without d_type answer from a stat that can fail
                         self.gap(where, "an entry could not be inspected, results are incomplete: %s" % self.rel(e.path))
                         continue
                     if is_folder:
                         rec(e.path, i)
                 return
-            if re.search(r"[*?\[]", seg):
-                names = [e.path for e in entries(d)
-                         if fnmatch.fnmatch(e.name, seg) and (seg.startswith(".") or not e.name.startswith("."))]
-            else:
-                p = os.path.join(d, seg)
-                names = [p] if os.path.lexists(p) else []
-            for p in names:
+            def visit(p):
                 if last:
                     add(p)
                 elif os.path.isdir(p):
@@ -299,10 +301,21 @@ class Project:
                     else:
                         rec(p, i + 1)
 
+            if re.search(r"[*?\[]", seg):
+                # hits are used as they are found, so a search that hits the scan limit keeps what it had
+                for e in entries(d):
+                    if fnmatch.fnmatch(e.name, seg) and (seg.startswith(".") or not e.name.startswith(".")):
+                        visit(e.path)
+            else:
+                p = os.path.join(d, seg)
+                if os.path.lexists(p):
+                    visit(p)
+
         if segs and os.path.isdir(self.root):
             try:
                 rec(self.root, 0)
             except Stop:
+                self.stopped = True
                 self.gap(where, "search stopped at a limit, results are incomplete: %s" % pattern)
             except RecursionError:
                 self.gap(where, "folder tree too deep: %s" % pattern)
@@ -321,7 +334,7 @@ class Project:
         out = []
         for pat in patterns:
             hits = self.glob(pat, where)
-            if not hits:
+            if not hits and not self.stopped:  # a search that stopped at a limit did not show that nothing matches
                 self.warn("%s: nothing matches %s" % (where, pat))
             out.extend(self.rel(h) for h in hits)
         out = sorted(set(out))
@@ -561,6 +574,8 @@ def report_paths(pr, cfg, out_dir, today):
         # the person chose --out, so folders above the project do not count: below the project no segment may start
         # with a dot, elsewhere only config folders are refused; device names are refused on Windows.
         # Both the path as given and where it really leads are judged.
+        if os.name == "nt" and has_device(folder):  # before resolving: a device path may not resolve at all
+            raise ConfigError("--out may not be a device name")
         for form, base in ((folder, pr.root), (real_path(folder, "--out"), pr.real)):
             parts = below(base, form)
             if parts is not None:
@@ -594,6 +609,7 @@ def report_paths(pr, cfg, out_dir, today):
     except OSError:
         # not a check, so not a gap; the agent must not read "no previous report" as "first run"
         old = []
+        pr.previous_unknown = True
         pr.warn("previous reports could not be listed, previous_report is unknown: %s" % (
             "the --out folder" if out_dir else pr.rel(folder)))
     stem = "%s_%s" % (today.isoformat(), name)
@@ -634,6 +650,8 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
             item["incomplete_reasons"] = pr.reasons
         checks.append(item)
     incomplete = [x["id"] for x in checks if not x["complete"]]
+    top_reasons = {x["id"]: [clean(r, 120) for r in x["incomplete_reasons"][:MAX_TOP_REASONS]]
+                   for x in [y for y in checks if not y["complete"]][:MAX_TOP_REASON_CHECKS]}
     # completeness first: a long brief may be cut at the end by the tool that shows it
     return {
         "tool": "secondlook",
@@ -641,6 +659,8 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
         "warnings_not_shown": pr.dropped,
         "warnings_summary": "%d warnings (%d not shown); %d of %d checks incomplete" % (
             len(pr.warnings) + pr.dropped, pr.dropped, len(incomplete), len(checks)),
+        "previous_report_unknown": pr.previous_unknown,
+        "incomplete_reasons": top_reasons,
         "today": today.isoformat(),
         "project_root": pr.root.replace(os.sep, "/"),
         "project_name": clean(text(cfg.get("project_name"), "project_name", os.path.basename(pr.root) or "project"), 80),

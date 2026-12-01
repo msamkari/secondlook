@@ -906,6 +906,146 @@ class RedTeamR3(Base):
         self.assertLessEqual(len(reasons), improver.MAX_REASONS)
 
 
+class RedTeamR4(Base):
+    QUALITY = {"id": "q", "type": "quality", "topics": ["t"]}
+    patch = RedTeamR2.patch
+    deny = RedTeamR2.deny
+    ev = RedTeamR3.ev
+
+    # RT4-1
+    def test_has_device_refuses_the_question_mark_prefix_unless_drive_or_unc_follows(self):
+        for t in ("//?/pipe/x", "\\\\?\\pipe\\x", "//?/PIPE/x", "//?/GLOBALROOT/Device/Null", "\\\\?\\GLOBALROOT\\Device\\NamedPipe\\x",
+                  "//?/globalroot/device/null", "//?/", "//?/x", "//?/CONIN$", "//?/C", "//?/UNCx/a", "//?/UNC", "//./pipe/x"):
+            with self.subTest(refused=t):
+                self.assertTrue(improver.has_device(t), t)
+        for t in ("//?/C:/x", "//?/c:/x", "\\\\?\\C:\\x", "\\\\?\\d:\\a\\b", "//?/UNC/host/share/x", "//?/unc/host/share",
+                  "\\\\?\\UNC\\host\\share", "//?/C:", "//server/share/x", "C:/x/y"):
+            with self.subTest(allowed=t):
+                self.assertFalse(improver.has_device(t), t)
+
+    @unittest.skipUnless(os.name == "nt", "device names are a Windows rule")
+    def test_out_refuses_the_question_mark_prefix_but_not_a_drive_form(self):
+        cfg = self.put("cfg.json", {"checks": [self.QUALITY]}, base=self.tmp)
+        for out in ("//?/pipe/x", "\\\\?\\pipe\\x", "//?/PIPE/x", "//?/GLOBALROOT/Device/Null"):
+            with self.subTest(refused=out):
+                with self.assertRaises(improver.ConfigError) as cm:
+                    self.brief(config_path=cfg, out_dir=out)
+                self.assertIn("device name", str(cm.exception))
+        for out in ("//?/" + self.tmp.replace("\\", "/") + "/o1", "\\\\?\\" + os.path.join(self.tmp, "o2")):
+            with self.subTest(allowed=out):
+                self.brief(config_path=cfg, out_dir=out)
+
+    # RT4-6
+    def test_top_level_reasons_and_previous_report_flag_come_first_on_a_large_brief(self):
+        for i in range(300):
+            self.put("ev/some_long_file_name_%04d.md" % i)
+        for i in range(301):
+            os.makedirs(os.path.join(self.p, "items", "item_%04d" % i))
+        self.put("locked/b.md")
+        self.put("Jobs/_proposals/2030-06-01_secondlook.md")
+        self.config([self.ev("ev/*.md"), {"id": "p", "type": "pipeline", "items": "items/*"},
+                     self.ev("locked/*.md", cid="late")])
+        self.deny("scandir", os.path.join(self.p, "locked"))
+        b = self.brief()
+        out = json.dumps(b, ensure_ascii=False, separators=(",", ":"))
+        self.assertGreater(len(out), 15000)
+        self.assertEqual(b["incomplete_checks"], ["p", "late"])
+        self.assertIs(b["previous_report_unknown"], False)
+        self.assertEqual(sorted(b["incomplete_reasons"]), ["late", "p"])
+        self.assertTrue(any("locked" in x for x in b["incomplete_reasons"]["late"]))
+        self.assertTrue(any("301" in x for x in b["incomplete_reasons"]["p"]))
+        self.assertEqual(list(b)[4:6], ["previous_report_unknown", "incomplete_reasons"])
+        head = out[:2000]
+        self.assertIn('"previous_report_unknown":false', head)
+        self.assertIn('"incomplete_reasons":{"p":', head)
+        self.assertIn("locked", head)
+        for check in b["checks"]:  # the per-check reasons stay
+            if not check["complete"]:
+                self.assertIn("incomplete_reasons", check)
+
+    def test_top_level_reasons_are_capped_and_empty_when_all_is_complete(self):
+        self.put("a.md")
+        self.config([self.ev("a.md")])
+        b = self.brief()
+        self.assertEqual((b["incomplete_reasons"], b["previous_report_unknown"]), ({}, False))
+        self.put("locked/b.md")
+        self.config([self.ev("locked/*.md", cid="c%d" % i) for i in range(improver.MAX_TOP_REASON_CHECKS + 3)])
+        self.deny("scandir", os.path.join(self.p, "locked"))
+        b = self.brief()
+        self.assertEqual(len(b["incomplete_checks"]), improver.MAX_TOP_REASON_CHECKS + 3)
+        self.assertEqual(len(b["incomplete_reasons"]), improver.MAX_TOP_REASON_CHECKS)
+        for reasons in b["incomplete_reasons"].values():
+            self.assertTrue(0 < len(reasons) <= improver.MAX_TOP_REASONS)
+            self.assertTrue(all(len(x) <= 120 for x in reasons))
+
+    def test_previous_report_unknown_is_true_only_when_listing_fails(self):
+        self.config([self.QUALITY])
+        self.assertIs(self.brief()["previous_report_unknown"], False)  # first run: no folder
+        self.put("Jobs/_proposals/2030-06-01_secondlook.md")
+        self.assertIs(self.brief()["previous_report_unknown"], False)
+        self.deny("listdir", os.path.join(self.p, "Jobs", "_proposals"))
+        b = self.brief()
+        self.assertIs(b["previous_report_unknown"], True)
+        self.assertTrue(any("previous_report is unknown" in w for w in b["warnings"]))
+        self.assertIsNone(b["previous_report"])
+
+    # RT4-3
+    def test_a_search_stopped_at_the_scan_limit_keeps_its_hits_and_does_not_say_nothing_matches(self):
+        for i in range(30):
+            self.put("items/f%02d.md" % i)
+        self.patch("MAX_SCAN", 10)
+        for pats in (["items/*"], ["items/**/*"], ["items/*.md"], ["**/*.md"], ["items/*.zzz"], ["items/**/*.zzz"],
+                     ["*/*.zzz"], ["ite*/*"]):
+            with self.subTest(patterns=pats):
+                self.config([self.ev(*pats)])
+                b = self.brief()
+                self.assertEqual(b["incomplete_checks"], ["q"])
+                self.assertTrue(any("search stopped at a limit" in w for w in b["warnings"]))
+                self.assertFalse(any("nothing matches" in w for w in b["warnings"]), b["warnings"])
+                zero = pats[0].endswith(".zzz") or pats[0] == "*/*.zzz"
+                rows = b["checks"][0]["data"]["evidence"]
+                self.assertEqual(len(rows) == 0, zero, rows)
+                self.assertLessEqual(len(rows), 10)
+        # a plain miss without any limit still says so
+        self.patch("MAX_SCAN", 100000)
+        self.config([self.ev("items/*.zzz")])
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], [])
+        self.assertTrue(any("nothing matches" in w for w in b["warnings"]))
+
+    # RT4-2
+    def test_an_entry_that_cannot_be_inspected_in_the_double_star_walk_is_a_gap(self):
+        self.put("a.md")
+        real_scandir = os.scandir
+        target = self.p
+
+        class Entry(object):
+            name = "a.md"
+
+            def __init__(self):
+                self.path = os.path.join(target, "a.md")
+
+            def is_dir(self, follow_symlinks=True):
+                raise OSError("no d_type and the stat failed")
+
+        class Fake(object):
+            def __enter__(self):
+                return iter([Entry()])
+
+            def __exit__(self, *x):
+                return False
+
+        def scandir(path="."):
+            return Fake() if os.path.realpath(os.fsdecode(path)) == os.path.realpath(target) else real_scandir(path)
+
+        self.addCleanup(setattr, os, "scandir", real_scandir)
+        os.scandir = scandir
+        self.config([self.ev("**/*.md")])
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["q"])
+        self.assertTrue(any("could not be inspected" in r for r in b["checks"][0]["incomplete_reasons"]))
+
+
 class Package(unittest.TestCase):
     def read(self, *parts):
         with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
