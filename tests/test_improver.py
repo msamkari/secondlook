@@ -60,6 +60,16 @@ def fact(fid, verified, days):
 
 
 class Facts(Base):
+    def test_scripts_compile_without_warnings(self):
+        # an invalid escape sequence (e.g. a backslash in a docstring) is a SyntaxWarning today and an error later
+        for name in ("improver.py", "improver_external.py"):
+            with open(os.path.join(ROOT, "scripts", name), encoding="utf-8") as f:
+                src = f.read()
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                compile(src, name, "exec")
+
     def test_boundaries(self):
         self.config()
         self.facts(fact("past", "2030-06-01", 13), fact("today", "2030-06-01", 14), fact("edge", "2030-06-01", 19),

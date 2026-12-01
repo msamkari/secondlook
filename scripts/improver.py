@@ -34,7 +34,7 @@ Links (symlinks, junctions) found while searching are never followed or listed, 
 in one warning per check and do not make the check incomplete. The default config and output_dir may not lead outside the
 project through a link. --out: below the project root no segment may start with a dot; elsewhere only .claude and .git
 folders are refused (both also after resolving links); on Windows a device name (NUL, COM1, COM1: ...) and the
-\\.\ and \\?\ prefixes are refused (\\?\ is allowed only before a drive letter or UNC\).
+the //./ and //?/ prefixes (also written with backslashes) are refused (//?/ is allowed only before a drive letter or UNC/).
 "complete": false on a check means the listing may miss things: a folder or file could not be read, a search hit its count
 (more than 500 hits), entry or time limit, a result list was cut by the row cap (the counts stay exact), or a name was
 skipped as invalid. It is listed in incomplete_checks and the check carries "incomplete_reasons" (up to 3, kept even when
