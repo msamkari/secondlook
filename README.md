@@ -48,7 +48,7 @@ Top-level keys: `project_name`, `language` (default English), `read_first`, `out
 
 Facts files look like `{"facts": [{"id": "x", "date_verified": "2030-01-31", "expires_after_days": 30}]}`. A fact is expired when `date_verified + expires_after_days` is before today.
 
-Unknown and duplicate keys are errors. Paths must stay inside the project. Links (symlinks and junctions) are never followed: a link skipped while searching is named in one warning (the check stays complete), and the default config and `output_dir` may not lead outside the project through a link. `--out` may not contain a path segment that starts with a dot.
+Unknown and duplicate keys are errors. Paths must stay inside the project. Links (symlinks and junctions) found while searching are never followed or listed, whether they lead inside the project or out: each check names the links it skipped in one warning (the check stays complete). The default config and `output_dir` may not lead outside the project through a link. `--out` is your choice: below the project root no path segment may start with a dot; elsewhere only `.claude` and `.git` folders are refused (also after resolving links), so a project under `~/.local/...` works; on Windows a device name such as `NUL` or `COM1` is refused.
 
 ## Scheduling
 
@@ -60,7 +60,8 @@ Point a scheduled task at the project folder with the prompt: *Run the secondloo
 - Project files and the config are untrusted input. The agent is told to treat them as data; that lowers prompt-injection risk, it does not remove it. Do not run it unattended on a project you did not write.
 - The config can name any file inside the project, and the agent reads what it is pointed at. Do not list secrets or private documents.
 - Only the mechanical results are deterministic. Drift, rule slips, waste and quality are model judgement and need your review.
-- Searches are capped (500 files per list, plus a time and entry limit). A check is marked `"complete": false` and listed in `incomplete_checks` when a folder could not be read, a search hit a limit, a result list was cut by the row cap (300 rows; the counts stay exact) or a name was skipped as invalid. Skipped links only produce a warning. Facts files that are invalid or over 2 MB are listed under `invalid` with a reason and do not make the check incomplete.
+- Searches are capped (500 files per list, plus a time and entry limit). A check is marked `"complete": false`, carries up to 3 `incomplete_reasons` and is listed in `incomplete_checks` when a folder or file could not be read, a search hit a limit (more than 500 hits), a result list was cut by the row cap (300 rows; the counts stay exact) or a name was skipped as invalid. Skipped links only produce a warning. Facts files that are invalid or over 2 MB are listed under `invalid` with a reason; invalid files alone do not make the check incomplete, but a cut `invalid` list (more than 300 rows) does. If the previous-report folder cannot be listed you get one warning and `previous_report` is null; that does not mark a check incomplete.
+- The brief is printed as one compact JSON line with `incomplete_checks`, `warnings_not_shown` and `warnings_summary` first, so a cut at the end of a long output cannot hide them. It can still be long (each list holds up to 500 rows); there is no total size limit.
 - The pre-approved command can list names and read facts anywhere under the folder you start it in. Starting in your home folder means your whole home folder.
 - "Stay inside the project" is an instruction for the agent's `Read` tool too, not a sandbox.
 - Containment is by path: hard links to outside files are not detected.

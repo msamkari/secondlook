@@ -28,4 +28,16 @@ Fixes after the second adversarial review (unit tests only; not re-attacked yet)
 
 Known limits (new in this round, behaviour unchanged): a project reached through a junction inside the current folder is refused by `improver.py` (use `improver_external.py`); race windows between check and use; cloud placeholder reparse points are read and may trigger a sync; what Claude Code pre-approves for path forms such as `improver.py/../improver_external.py`, shell redirection and `cd x &&` is decided by Claude Code and was judged by reading only; unreadable or oversized facts files are listed under `invalid` and do not make the check incomplete (on purpose).
 
+Fixes after the third adversarial review (unit tests only; not re-attacked yet):
+
+- A symlink loop or a link whose target cannot be inspected under a `**` pattern no longer stops the run: the link is skipped and named in the link warning. Link loops or unreadable links in `output_dir` / `--out` give a one-line config error.
+- The brief is printed as one compact JSON line, with `incomplete_checks`, `warnings_not_shown` and a new `warnings_summary` first (all existing keys and meanings kept). An incomplete check also carries `incomplete_reasons` (up to 3), so the reason survives a full warning list.
+- Exactly 500 hits no longer count as incomplete (only a 501st hit does).
+- The `NAME:` form of a device name (`COM1:`, `COM1:x`) is refused in `output_dir`; `--out` refuses device names and the `\\.\` prefix on Windows.
+- A file that vanishes or denies stat during the drift check is a gap and a warning, not a crash.
+- Links are skipped uniformly, inside the project too (the README claim is now true), and named once per check instead of once per run.
+- `items_unreadable` names are cleaned like the warnings.
+- Decided: `--out` checks dot segments only below the project root; outside it only `.claude` and `.git` are refused (a project under `~/.local/...` works). A failing listing of the previous-report folder gives one warning and no incomplete check. A cut `invalid` list keeps the check incomplete (invalid files alone do not); docs say so.
+- Known limits unchanged or new: no total size limit on the brief (each list up to 500 rows; a very large brief can still be cut, now at the tail); `.github`, `.vscode` and `.config` are not refused for `--out`; a link given as a single explicit path (drift target, `read_first`) that stays inside the project is still read; the device rule for `--out` applies on Windows only.
+
 Known limits: hard links are not detected; one unreadable value can invalidate a whole facts file; config text reaches the agent and only its instructions hold it back; file names are passed as they are on disk (format characters included); the pre-approved command fails when the plugin path contains a space.

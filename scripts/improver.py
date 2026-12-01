@@ -30,13 +30,17 @@ Config keys (unknown keys are errors, so a typo never silently drops a check):
 
 Paths in the config must stay inside the project root. Exit 0 = brief printed, 1 = error.
 
-Links (symlinks, junctions) are never followed. A link skipped while searching is named in one warning and does not make
-the check incomplete. The default config and output_dir may not lead outside the project through a link; --out may not
-contain a segment that starts with a dot (also after resolving links).
-"complete": false on a check means the listing may miss things: a folder could not be read, a search hit its count, entry
-or time limit, a result list was cut by the row cap (the counts stay exact), or a name was skipped as invalid. It is listed
-in incomplete_checks. Facts files that are invalid or too large are listed under "invalid" with a reason; that alone does not
-make the check incomplete.
+Links (symlinks, junctions) found while searching are never followed or listed, inside the project or out. They are named
+in one warning per check and do not make the check incomplete. The default config and output_dir may not lead outside the
+project through a link. --out: below the project root no segment may start with a dot; elsewhere only .claude and .git
+folders are refused (both also after resolving links); on Windows a device name (NUL, COM1, COM1: ...) is refused.
+"complete": false on a check means the listing may miss things: a folder or file could not be read, a search hit its count
+(more than 500 hits), entry or time limit, a result list was cut by the row cap (the counts stay exact), or a name was
+skipped as invalid. It is listed in incomplete_checks and the check carries "incomplete_reasons" (up to 3, kept even when
+the warning list is full). Facts files that are invalid or too large are listed under "invalid" with a reason; invalid files
+alone do not make the check incomplete, but a cut "invalid" list (more than 300 rows) does. A failing listing of the
+previous-report folder gives one warning and no incomplete check. The JSON is printed compactly with the completeness
+fields (incomplete_checks, warnings_not_shown, warnings_summary) first, so a cut at the end cannot hide them.
 
 Known limits: a project reached through a junction inside the current folder is refused by improver.py (use
 improver_external.py); a folder can change between the check and the use (race); cloud placeholder reparse points are read
@@ -66,8 +70,10 @@ MAX_LIST = 100
 _STRIP = ("Cc", "Cf", "Zl", "Zp", "Cs", "Co")
 _BAD_NAME = ("Cc", "Cs", "Zl", "Zp")  # not Cf: RLM / ZWNJ occur in real Arabic and Persian file names
 # Windows reserved device names (also with superscript digits, CONIN$ and CONOUT$), with or without extension, dot or space
-_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*(\..*)?\Z")
+_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*([.:].*)?\Z")
 MAX_LINKS_NAMED = 5        # skipped links named in one warning
+MAX_REASONS = 3            # incomplete reasons kept inside one check
+_CONFIG_DIRS = (".claude", ".git")  # folders a report must never be written into, wherever they are
 
 TOP_KEYS = {"project_name", "language", "read_first", "output_dir", "report_name", "checks"}
 COMMON_KEYS = {"id", "type", "title", "note"}
@@ -122,6 +128,41 @@ def is_link(p):
     return False
 
 
+def real_path(p, what):
+    """realpath, but a link loop or an unreadable link becomes a one-line config error instead of a crash."""
+    try:
+        return os.path.realpath(p)
+    except (OSError, ValueError):
+        raise ConfigError("%s cannot be resolved (link loop or unreadable link)" % what)
+
+
+def has_device(text_path):
+    """True when a path segment is a Windows reserved device name (NUL, COM1, COM1:, CONIN$ ...) or the \\\\.\\ prefix."""
+    if re.match(r"[\\/]{2}\.[\\/]", text_path):
+        return True
+    return any(_DEVICE.match(x) for x in re.split(r"[\\/]+", text_path))
+
+
+def below(base, form):
+    """Path parts of `form` under `base`, or None when it is not below it."""
+    try:
+        rel = os.path.relpath(form, base)
+    except ValueError:
+        return None
+    if rel == ".":
+        return []
+    parts = rel.split(os.sep)
+    return None if parts[0] == ".." else parts
+
+
+def dir_like(e):
+    """A link entry that is (or may be) a folder; one that cannot be resolved (loop, no access) counts as one."""
+    try:
+        return e.is_dir(follow_symlinks=False) or e.is_dir()
+    except OSError:
+        return True
+
+
 def inside(real_root, p):
     try:
         return os.path.commonpath([real_root, os.path.realpath(p)]) == real_root
@@ -132,18 +173,27 @@ def inside(real_root, p):
 class Project:
     def __init__(self, root):
         self.root = os.path.abspath(root)
-        self.real = os.path.realpath(self.root)
+        self.real = real_path(self.root, "project root")
         self.deadline = time.monotonic() + MAX_SECONDS
         self.warnings = []
         self.dropped = 0  # warnings that did not fit
         self.gaps = 0     # times a listing came out incomplete; counted apart from warnings, which can be dropped
-        self.linked = set()  # links already named in a warning
+        self.linked = set()  # (check, link) pairs already named in a warning
+        self.reasons = []    # why the current check is incomplete; kept apart from warnings, which can be dropped
 
     def warn(self, text):
         if len(self.warnings) < MAX_RESULTS:
             self.warnings.append(clean(text, 300))
         else:
             self.dropped += 1
+
+    def gap(self, where, msg):
+        """A listing came out incomplete: counted, kept as a reason of the current check, and warned about."""
+        self.gaps += 1
+        full = "%s: %s" % (where, msg)
+        if len(self.reasons) < MAX_REASONS:
+            self.reasons.append(clean(full, 200))
+        self.warn(full)
 
     def rel(self, path):
         return os.path.relpath(path, self.root).replace(os.sep, "/")
@@ -182,16 +232,18 @@ class Project:
             except OSError:
                 if d not in bad:  # an unreadable folder is a gap, never a silent "nothing here"
                     bad.add(d)
-                    self.gaps += 1
-                    self.warn("%s: folder could not be read, results are incomplete: %s" % (where, self.rel(d)))
+                    self.gap(where, "folder could not be read, results are incomplete: %s" % self.rel(d))
                 return
 
         def skip_link(p):
-            if p not in self.linked:
-                self.linked.add(p)
+            if (where, p) not in self.linked:
+                self.linked.add((where, p))
                 links.append(p)
 
         def add(p):
+            if is_link(p):  # links are never listed, inside the project or out
+                skip_link(p)
+                return
             if (os.path.isdir if want_dirs else os.path.isfile)(p):
                 if not inside(self.real, p):
                     if is_link(p):
@@ -202,12 +254,11 @@ class Project:
                 except ValueError:
                     return
                 if any(unicodedata.category(ch) in _BAD_NAME for ch in rel):
-                    self.gaps += 1
-                    self.warn("%s: skipped a name with control or invalid characters: %s" % (where, rel))
+                    self.gap(where, "skipped a name with control or invalid characters: %s" % rel)
                     return
-                found.append(p)
-                if len(found) >= MAX_MATCHES:
+                if len(found) >= MAX_MATCHES:  # only a 501st hit stops the search: exactly 500 stay complete
                     raise Stop()
+                found.append(p)
 
         def rec(d, i):
             seg, last = segs[i], i == len(segs) - 1
@@ -217,12 +268,21 @@ class Project:
                 for e in entries(d):
                     if e.name.startswith("."):
                         continue
+                    if is_link(e.path):
+                        # never entered; a file link is judged by the next segment (add); a folder link, or one that
+                        # cannot be resolved (loop, no access), is named here
+                        if last or dir_like(e):
+                            skip_link(e.path)
+                        continue
                     if last:
                         add(e.path)
-                    if e.is_dir(follow_symlinks=False) and not is_link(e.path):
+                    try:
+                        is_folder = e.is_dir(follow_symlinks=False)
+                    except OSError:
+                        self.gap(where, "an entry could not be inspected, results are incomplete: %s" % self.rel(e.path))
+                        continue
+                    if is_folder:
                         rec(e.path, i)
-                    elif e.is_dir() and is_link(e.path):
-                        skip_link(e.path)
                 return
             if re.search(r"[*?\[]", seg):
                 names = [e.path for e in entries(d)
@@ -243,11 +303,9 @@ class Project:
             try:
                 rec(self.root, 0)
             except Stop:
-                self.gaps += 1
-                self.warn("%s: search stopped at a limit, results are incomplete: %s" % (where, pattern))
+                self.gap(where, "search stopped at a limit, results are incomplete: %s" % pattern)
             except RecursionError:
-                self.gaps += 1
-                self.warn("%s: folder tree too deep: %s" % (where, pattern))
+                self.gap(where, "folder tree too deep: %s" % pattern)
         if links:
             named = ", ".join(self.rel(x) for x in links[:MAX_LINKS_NAMED])
             more = " (and %d more)" % (len(links) - MAX_LINKS_NAMED) if len(links) > MAX_LINKS_NAMED else ""
@@ -257,8 +315,7 @@ class Project:
     def cut(self, where, label, total):
         """A result list cut by the row cap is a gap: the check is incomplete (the count stays exact)."""
         if total > MAX_RESULTS:
-            self.gaps += 1
-            self.warn("%s: %s shows %d of %d rows, results are incomplete" % (where, label, MAX_RESULTS, total))
+            self.gap(where, "%s shows %d of %d rows, results are incomplete" % (label, MAX_RESULTS, total))
 
     def files(self, patterns, where):
         out = []
@@ -269,8 +326,7 @@ class Project:
             out.extend(self.rel(h) for h in hits)
         out = sorted(set(out))
         if len(out) > MAX_MATCHES:
-            self.gaps += 1
-            self.warn("%s: more than %d files match, results are incomplete" % (where, MAX_MATCHES))
+            self.gap(where, "more than %d files match, results are incomplete" % MAX_MATCHES)
         return out[:MAX_MATCHES]
 
 
@@ -400,6 +456,15 @@ def check_facts(pr, c, today):
     return res
 
 
+def mtime(pr, path, where):
+    """Modification time, or None (a gap) when the file vanished or cannot be inspected between the search and now."""
+    try:
+        return os.path.getmtime(path)
+    except (OSError, ValueError):
+        pr.gap(where, "a file could not be inspected for its modification time, results are incomplete: %s" % pr.rel(path))
+        return None
+
+
 def check_drift(pr, c):
     where = "check " + c["id"]
     pairs = c.get("pairs")
@@ -416,8 +481,10 @@ def check_drift(pr, c):
         if t and not row["target_exists"]:
             pr.warn("%s: target is not an existing file (a target cannot be a pattern): %s" % (where, target))
         if row["target_exists"]:
-            mt = os.path.getmtime(t)
-            row["sources_newer_than_target"] = [s for s in src if os.path.getmtime(os.path.join(pr.root, s)) > mt + 1]
+            mt = mtime(pr, t, where)
+            if mt is not None:
+                times = [(s, mtime(pr, os.path.join(pr.root, s), where)) for s in src]
+                row["sources_newer_than_target"] = [s for s, m in times if m is not None and m > mt + 1]
         out.append(row)
     return {"pairs": out, "rule": "modification times are only a hint: compare the contents before reporting drift"}
 
@@ -452,9 +519,8 @@ def check_pipeline(pr, c):
                 names = os.listdir(d)
             except OSError:
                 # not "missing files": the folder could not be looked at, so the check is incomplete
-                pr.gaps += 1
-                pr.warn("%s: item folder could not be read, results are incomplete: %s" % (where, pr.rel(d)))
-                unreadable.append(pr.rel(d))
+                pr.gap(where, "item folder could not be read, results are incomplete: %s" % pr.rel(d))
+                unreadable.append(clean(pr.rel(d)))
                 continue
             gap = [r for r in require if not fnmatch.filter(names, r)]
             if gap:
@@ -488,24 +554,32 @@ def report_paths(pr, cfg, out_dir, today):
     rel = text(cfg.get("output_dir"), "output_dir", "Jobs/_proposals")
     segs = [x for x in re.split(r"[\\/]+", rel) if x and x != "."]
     # a report inside .claude/ or .git/ could be loaded as configuration, so hidden folders are refused
-    if outside(rel) or any(x.startswith(".") or _DEVICE.match(x) for x in segs):
+    if outside(rel) or any(x.startswith(".") for x in segs) or has_device(rel):
         raise ConfigError("output_dir must be a visible folder inside the project")
     if out_dir:
         folder = os.path.abspath(out_dir)
-        # the same hidden-folder rule as output_dir, on the path as given and on where it really leads
-        for form in (folder, os.path.realpath(folder)):
-            if any(x.startswith(".") for x in re.split(r"[\\/]+", os.path.splitdrive(form)[1])):
-                raise ConfigError("--out must be a visible folder (no path segment may start with a dot)")
+        # the person chose --out, so folders above the project do not count: below the project no segment may start
+        # with a dot, elsewhere only config folders are refused; device names are refused on Windows.
+        # Both the path as given and where it really leads are judged.
+        for form, base in ((folder, pr.root), (real_path(folder, "--out"), pr.real)):
+            parts = below(base, form)
+            if parts is not None:
+                if any(x.startswith(".") for x in parts):
+                    raise ConfigError("--out must be a visible folder (no path segment below the project may start with a dot)")
+            elif any(x.lower() in _CONFIG_DIRS for x in re.split(r"[\\/]+", os.path.splitdrive(form)[1])):
+                raise ConfigError("--out may not be inside a .claude or .git folder")
+            if os.name == "nt" and has_device(form):
+                raise ConfigError("--out may not be a device name")
     else:
         folder = os.path.join(pr.root, *segs) if segs else pr.root
         if not inside(pr.real, folder):
             raise ConfigError("output_dir leads outside the project root")
         # the same hidden-folder rule on where the folder really is: a link inside the project must not lead into one
-        real = os.path.relpath(os.path.realpath(folder), pr.real)
+        real = os.path.relpath(real_path(folder, "output_dir"), pr.real)
         if real != "." and any(x.startswith(".") for x in real.split(os.sep)):
             raise ConfigError("output_dir leads into a hidden folder")
     pat = re.compile(r"\d{4}-\d{2}-\d{2}_%s(_[b-z])?\.md\Z" % re.escape(name), re.IGNORECASE)
-    real_folder = os.path.realpath(folder)
+    real_folder = real_path(folder, "the report folder")
 
     def earlier_report(f):
         p = os.path.join(folder, f)
@@ -515,8 +589,13 @@ def report_paths(pr, cfg, out_dir, today):
     try:
         old = sorted((f for f in os.listdir(folder) if earlier_report(f)),
                      key=lambda f: (f[:10], (pat.match(f).group(1) or "").lower()))
+    except (FileNotFoundError, NotADirectoryError):
+        old = []  # no report folder yet: the first run
     except OSError:
+        # not a check, so not a gap; the agent must not read "no previous report" as "first run"
         old = []
+        pr.warn("previous reports could not be listed, previous_report is unknown: %s" % (
+            "the --out folder" if out_dir else pr.rel(folder)))
     stem = "%s_%s" % (today.isoformat(), name)
     for suffix in [""] + ["_" + chr(c) for c in range(ord("b"), ord("z") + 1)]:
         path = os.path.join(folder, stem + suffix + ".md")
@@ -548,11 +627,20 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
         if c.get("note") is not None:
             item["note"] = clean(text(c["note"], where + ".note"), 600)
         before = pr.gaps
+        pr.reasons = []
         item["data"] = handlers[c["type"]](c)
         item["complete"] = pr.gaps == before
+        if not item["complete"]:
+            item["incomplete_reasons"] = pr.reasons
         checks.append(item)
+    incomplete = [x["id"] for x in checks if not x["complete"]]
+    # completeness first: a long brief may be cut at the end by the tool that shows it
     return {
         "tool": "secondlook",
+        "incomplete_checks": incomplete,
+        "warnings_not_shown": pr.dropped,
+        "warnings_summary": "%d warnings (%d not shown); %d of %d checks incomplete" % (
+            len(pr.warnings) + pr.dropped, pr.dropped, len(incomplete), len(checks)),
         "today": today.isoformat(),
         "project_root": pr.root.replace(os.sep, "/"),
         "project_name": clean(text(cfg.get("project_name"), "project_name", os.path.basename(pr.root) or "project"), 80),
@@ -561,9 +649,7 @@ def build_brief(root, config_path=None, out_dir=None, today=None):
         "previous_report": previous,
         "read_first": read_first,
         "checks": checks,
-        "incomplete_checks": [x["id"] for x in checks if not x["complete"]],
         "warnings": pr.warnings,
-        "warnings_not_shown": pr.dropped,
     }
 
 
@@ -589,7 +675,7 @@ def main(argv=None, external=False):
             raise ConfigError("the project root must be the current folder or inside it (use improver_external.py)")
         brief = build_brief(a.root, a.config if external else None, a.out if external else None, today)
         # a lone surrogate (possible in a Windows path) becomes a JSON \uXXXX escape instead of a crash
-        print(json.dumps(brief, ensure_ascii=False, indent=1).encode("utf-8", "backslashreplace").decode("utf-8"))
+        print(json.dumps(brief, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace").decode("utf-8"))
     except (ConfigError, ValueError, OSError, OverflowError) as e:
         print("improver: %s" % clean(e, 400), file=sys.stderr)
         return 1

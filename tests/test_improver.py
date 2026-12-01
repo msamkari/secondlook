@@ -613,7 +613,7 @@ class RedTeamR2(Base):
         os.makedirs(hidden)
         link = os.path.join(self.tmp, "viz")
         outs = [os.path.join(self.tmp, ".claude"), os.path.join(hidden, "new"), os.path.join(self.tmp, "a", ".git", "x"),
-                os.path.join(self.tmp, ".hidden")]
+                os.path.join(self.p, ".hidden", "x")]
         if make_dir_link(link, hidden):
             outs += [link, os.path.join(link, "sub")]
         for out in outs:
@@ -625,6 +625,285 @@ class RedTeamR2(Base):
         self.assertEqual((r.returncode, r.stdout), (1, b""))
         ok = self.brief(config_path=cfg, out_dir=os.path.join(self.tmp, "visible", "sub"))
         self.assertIn("/visible/sub/", ok["report_path"])
+
+
+class RedTeamR3(Base):
+    QUALITY = {"id": "q", "type": "quality", "topics": ["t"]}
+    patch = RedTeamR2.patch
+    deny = RedTeamR2.deny
+    run_py = RedTeamR2.run_py
+
+    def ev(self, *patterns, cid="q"):
+        return {"id": cid, "type": "quality", "topics": ["t"], "evidence": list(patterns)}
+
+    def loop(self, folder, kind):
+        a, b = os.path.join(folder, "l1"), os.path.join(folder, "l2")
+        os.makedirs(folder, exist_ok=True)
+        try:
+            os.symlink(b, a, target_is_directory=(kind == "dir"))
+            os.symlink(a, b, target_is_directory=(kind == "dir"))
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create a link here")
+
+    # RT3-1
+    def test_link_loops_do_not_stop_the_run(self):
+        self.put("a.md")
+        self.put("items/real/x.md")
+        for kind in ("file", "dir"):
+            self.loop(os.path.join(self.p, "loops_" + kind), kind)
+        for pat in ("**/*.md", "**", "loops_file/**", "loops_dir/*", "loops_file/*.md", "loops_*/l1"):
+            with self.subTest(pattern=pat):
+                self.config([self.ev(pat), {"id": "p", "type": "pipeline", "items": "loops_*/*"},
+                             {"id": "f", "type": "facts_expiry", "files": "loops_*/*/facts.json"}])
+                b = self.brief()
+                self.assertEqual(b["incomplete_checks"], [])
+        self.config([self.ev("**/*.md")])
+        b = self.brief()
+        self.assertEqual(b["checks"][0]["data"]["evidence"], ["a.md", "items/real/x.md"])
+        self.assertTrue(any("links are never followed" in w and "l1" in w for w in b["warnings"]))
+        r = self.run_py(SCRIPT, ".")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_link_whose_target_denies_stat_is_skipped_not_fatal(self):
+        self.put("a.md")
+        self.put("target.md", base=self.tmp)
+        try:
+            os.symlink(os.path.join(self.tmp, "target.md"), os.path.join(self.p, "locked.md"))
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create a file link here")
+        real = os.scandir
+        self.addCleanup(setattr, os, "scandir", real)
+
+        class Ent(object):
+            def __init__(s, e):
+                s.e, s.name, s.path = e, e.name, e.path
+
+            def is_dir(s, follow_symlinks=True):
+                if follow_symlinks and s.name == "locked.md":
+                    raise PermissionError("denied")
+                return s.e.is_dir(follow_symlinks=follow_symlinks)
+
+        class Wrap(object):
+            def __init__(s, it):
+                s.it = it
+
+            def __enter__(s):
+                s.it.__enter__()
+                return s
+
+            def __exit__(s, *x):
+                return s.it.__exit__(*x)
+
+            def __iter__(s):
+                return (Ent(e) for e in s.it)
+        os.scandir = lambda path=".": Wrap(real(path))
+        self.config([self.ev("**/*.md")])
+        b = self.brief()
+        self.assertEqual(b["checks"][0]["data"]["evidence"], ["a.md"])
+        self.assertTrue(any("links are never followed" in w and "locked.md" in w for w in b["warnings"]))
+
+    def test_unresolvable_paths_are_config_errors_not_crashes(self):
+        real = os.path.realpath
+        self.addCleanup(setattr, os.path, "realpath", real)
+
+        def fake(path, *a, **k):
+            if os.path.basename(os.fsdecode(path)) == "bad_out":
+                raise OSError("loop")
+            return real(path, *a, **k)
+        cfg = self.put("cfg.json", {"checks": [self.QUALITY]}, base=self.tmp)
+        os.path.realpath = fake
+        with self.assertRaises(improver.ConfigError):
+            self.brief(config_path=cfg, out_dir=os.path.join(self.tmp, "bad_out"))
+
+    # RT3-2
+    def test_completeness_fields_come_first_and_survive_a_cut(self):
+        names = ["evidence_folder/some_long_file_name_%04d.md" % i for i in range(improver.MAX_MATCHES + 1)]
+        for n in names:
+            self.put(n)
+        self.config([self.ev("evidence_folder/*.md"), self.ev("README.md", cid="r")])
+        r = self.run_py(SCRIPT, ".")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.decode("utf-8")
+        self.assertEqual(out.count("\n"), 1)  # compact: one line
+        brief = json.loads(out)
+        self.assertEqual(list(brief)[:4], ["tool", "incomplete_checks", "warnings_not_shown", "warnings_summary"])
+        self.assertGreater(len(out), 5000)
+        head = out[:2000]
+        self.assertIn('"incomplete_checks":["q"]', head)
+        self.assertIn('"warnings_not_shown":0', head)
+        self.assertIn("1 of 2 checks incomplete", head)
+        self.assertGreater(out.index('"checks"'), 0)
+        for key in ("today", "project_root", "project_name", "language", "report_path", "previous_report", "read_first",
+                    "checks", "warnings"):
+            self.assertIn(key, brief)
+        self.assertEqual(list(brief)[-2:], ["checks", "warnings"])
+
+    # RT3-3
+    def test_exactly_the_match_limit_is_complete(self):
+        self.patch("MAX_MATCHES", 5)
+        for i in range(5):
+            self.put("ev/f%d.md" % i)
+        self.config([self.ev("ev/*.md"), {"id": "p", "type": "pipeline", "items": "dirs/*"}])
+        for i in range(5):
+            os.makedirs(os.path.join(self.p, "dirs", "d%d" % i))
+        b = self.brief()
+        self.assertEqual((b["incomplete_checks"], len(b["checks"][0]["data"]["evidence"])), ([], 5))
+        self.assertFalse(any("stopped at a limit" in w for w in b["warnings"]))
+        self.put("ev/f5.md")
+        os.makedirs(os.path.join(self.p, "dirs", "d5"))
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["q", "p"])
+        self.assertEqual(len(b["checks"][0]["data"]["evidence"]), 5)
+
+    # RT3-4, RT3-5
+    def test_device_name_with_a_colon_is_refused_in_output_dir(self):
+        for rel in ("COM1:", "Jobs/COM1:", "Jobs/COM1:x", "Jobs/nul:", "Jobs/CONIN$:a", "lpt¹:", "con :x"):
+            with self.subTest(rel=rel):
+                self.config([self.QUALITY], output_dir=rel)
+                with self.assertRaises(improver.ConfigError):
+                    self.brief()
+        for name in ("COM10:", "console:", "xCOM1"):
+            with self.subTest(allowed=name):
+                self.assertFalse(improver.has_device(name))
+
+    def test_has_device_looks_at_every_segment_and_the_device_prefix(self):
+        for t in ("C:/x/NUL", "out/LPT1.txt", "COM¹", "//./COM1", "\\\\.\\pipe\\x", "a\\CONOUT$\\b", "a/aux:"):
+            self.assertTrue(improver.has_device(t), t)
+        for t in ("C:/x/console", "out/COM10", "//?/C:/x", "a/b.md"):
+            self.assertFalse(improver.has_device(t), t)
+
+    @unittest.skipUnless(os.name == "nt", "device names are a Windows rule")
+    def test_out_refuses_device_names(self):
+        cfg = self.put("cfg.json", {"checks": [self.QUALITY]}, base=self.tmp)
+        for out in ("COM1", "NUL", "CONIN$", "\\\\.\\pipe\\x", os.path.join(self.tmp, "o", "LPT1.txt"), "COM¹"):
+            with self.subTest(out=out):
+                with self.assertRaises(improver.ConfigError):
+                    self.brief(config_path=cfg, out_dir=out)
+
+    # RT3-6 (decided: dot rule only below the project root)
+    def test_out_dot_rule_applies_only_below_the_project_root(self):
+        proj = os.path.join(self.tmp, ".local", "share", "proj")
+        self.put("README.md", base=proj)
+        self.put("Jobs/secondlook.config.json", {"checks": [self.QUALITY]}, base=proj)
+        cfg = os.path.join(proj, "Jobs", "secondlook.config.json")
+        for out in (os.path.join(proj, "Jobs", "_proposals"), os.path.join(self.tmp, ".local", "out"),
+                    os.path.join(self.tmp, ".hidden", "x")):
+            with self.subTest(allowed=out):
+                b = improver.build_brief(proj, config_path=cfg, out_dir=out, today=TODAY)
+                self.assertIn(out.replace(os.sep, "/"), b["report_path"])
+        for out in (os.path.join(proj, ".hidden"), os.path.join(proj, "Jobs", ".x", "y"), os.path.join(proj, ".claude"),
+                    os.path.join(self.tmp, ".local", ".claude", "x"), os.path.join(self.tmp, ".GIT", "x"),
+                    os.path.join(self.tmp, "a", ".git")):
+            with self.subTest(refused=out):
+                with self.assertRaises(improver.ConfigError):
+                    improver.build_brief(proj, config_path=cfg, out_dir=out, today=TODAY)
+        script = os.path.join(ROOT, "scripts", "improver_external.py")
+        r = self.run_py(script, proj, "--out", os.path.join(proj, "Jobs", "_proposals"), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    # RT3-7
+    def test_previous_report_listing_failure_warns_without_a_gap(self):
+        self.config([self.QUALITY])
+        self.put("Jobs/_proposals/2030-06-01_secondlook.md")
+        self.deny("listdir", os.path.join(self.p, "Jobs", "_proposals"))
+        b = self.brief()
+        self.assertIsNone(b["previous_report"])
+        self.assertEqual(b["incomplete_checks"], [])
+        self.assertEqual([w for w in b["warnings"] if "previous reports could not be listed" in w].__len__(), 1)
+        self.assertFalse(any(self.tmp in w for w in b["warnings"]))
+
+    def test_missing_report_folder_is_a_normal_first_run(self):
+        self.config([self.QUALITY])
+        b = self.brief()
+        self.assertFalse(any("previous reports" in w for w in b["warnings"]))
+
+    # RT3-8
+    def test_a_cut_invalid_list_keeps_the_check_incomplete_but_invalid_alone_does_not(self):
+        self.patch("MAX_RESULTS", 3)
+        self.config()
+        self.facts(*[{"id": "bad%d" % i} for i in range(3)])
+        self.assertEqual(self.brief()["incomplete_checks"], [])
+        self.facts(*[{"id": "bad%d" % i} for i in range(4)])
+        self.assertEqual(self.brief()["incomplete_checks"], ["f"])
+
+    # RT3-9
+    def test_a_file_that_vanishes_during_the_drift_check_is_a_gap(self):
+        self.put("summary.md", mtime=1000000)
+        self.put("src/a.md", mtime=2000000)
+        self.put("src/gone.md", mtime=2000000)
+        self.config([{"id": "d", "type": "derived_drift", "pairs": [{"target": "summary.md", "sources": ["src/*.md"]}]},
+                     {"id": "e", "type": "derived_drift", "pairs": [{"target": "summary.md", "sources": ["src/a.md"]}]}])
+        real = os.path.getmtime
+        self.addCleanup(setattr, os.path, "getmtime", real)
+
+        def fake(path):
+            if os.path.basename(os.fsdecode(path)) == "gone.md":
+                raise PermissionError("denied")
+            return real(path)
+        os.path.getmtime = fake
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["d"])
+        self.assertEqual(b["checks"][0]["data"]["pairs"][0]["sources_newer_than_target"], ["src/a.md"])
+        self.assertTrue(any("modification time" in w and "gone.md" in w for w in b["warnings"]))
+        os.path.getmtime = lambda path: (_ for _ in ()).throw(PermissionError("denied")) \
+            if os.path.basename(os.fsdecode(path)) == "summary.md" else real(path)
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["d", "e"])
+        self.assertEqual(b["checks"][1]["data"]["pairs"][0]["sources_newer_than_target"], [])
+
+    # RT3-10
+    def test_links_inside_the_project_are_skipped_with_a_warning_in_every_check(self):
+        self.put("b.md")
+        self.put("items/real/facts.json", {"facts": []})
+        try:
+            os.symlink(os.path.join(self.p, "b.md"), os.path.join(self.p, "linked.md"))
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create a file link here")
+        if not make_dir_link(os.path.join(self.p, "items", "alias"), os.path.join(self.p, "items", "real")):
+            self.skipTest("cannot create a link here")
+        self.config([self.ev("*.md", cid="q1"), self.ev("**/*.md", cid="q2"),
+                     {"id": "p", "type": "pipeline", "items": "items/*"},
+                     {"id": "f", "type": "facts_expiry", "files": "items/*/facts.json"}])
+        b = self.brief()
+        c = {x["id"]: x["data"] for x in b["checks"]}
+        self.assertEqual(c["q1"]["evidence"], ["b.md"])
+        self.assertEqual(c["q2"]["evidence"], ["b.md"])
+        self.assertEqual(c["p"]["items"], ["items/real"])
+        self.assertEqual(c["f"]["files_read"], 1)
+        self.assertEqual(b["incomplete_checks"], [])
+        for cid, name in (("q1", "linked.md"), ("q2", "linked.md"), ("p", "alias"), ("f", "alias")):
+            self.assertTrue(any(w.startswith("check %s:" % cid) and "links are never followed" in w and name in w
+                                for w in b["warnings"]), cid)
+
+    # RT3-11
+    def test_unreadable_item_names_are_cleaned(self):
+        try:
+            self.put("items/ep1\u202eSELIF\u200b/x.md")
+        except (OSError, ValueError):
+            self.skipTest("this system refuses such names")
+        self.put("items/ep2/x.md")
+        self.config([{"id": "p", "type": "pipeline", "items": "items/*", "require": ["x.md"]}])
+        for d in os.listdir(os.path.join(self.p, "items")):
+            if d.startswith("ep1"):
+                self.deny("listdir", os.path.join(self.p, "items", d))
+        d = self.brief()["checks"][0]["data"]
+        self.assertEqual(d["items_unreadable"], ["items/ep1SELIF"])
+
+    # RT3-12
+    def test_incomplete_reason_survives_a_full_warning_list(self):
+        self.put("locked/b.md")
+        self.config([{"id": "w", "type": "waste", "logs": ["none%d" % i for i in range(5)]},
+                     self.ev("**/*.md", cid="late")])
+        self.patch("MAX_RESULTS", 3)
+        self.deny("scandir", os.path.join(self.p, "locked"))
+        b = self.brief()
+        self.assertEqual(b["incomplete_checks"], ["late"])
+        self.assertGreater(b["warnings_not_shown"], 0)
+        self.assertFalse(any("could not be read" in w for w in b["warnings"]))
+        reasons = b["checks"][1]["incomplete_reasons"]
+        self.assertTrue(any("could not be read" in r and "locked" in r for r in reasons), reasons)
+        self.assertNotIn("incomplete_reasons", b["checks"][0])
+        self.assertLessEqual(len(reasons), improver.MAX_REASONS)
 
 
 class Package(unittest.TestCase):
@@ -646,6 +925,15 @@ class Package(unittest.TestCase):
         cmd = "python -X utf8 ${CLAUDE_PLUGIN_ROOT}/scripts/improver.py"
         self.assertIn("\nallowed-tools: Bash(%s *)\n" % cmd, s)
         self.assertIn("\n%s <project root>\n" % cmd, s)
+
+    def test_docs_say_a_cut_invalid_list_keeps_the_check_incomplete(self):
+        for text in (self.read("README.md"), self.read("skills", "improve", "SKILL.md"), improver.__doc__):
+            norm = text.replace("`", "").replace('"', "")
+            self.assertIn("cut invalid list", norm)
+
+    def test_readme_does_not_claim_links_inside_the_project_are_listed(self):
+        self.assertNotIn("Links (symlinks and junctions) are never followed:", self.read("README.md"))
+        self.assertIn("inside the project or out", improver.__doc__)
 
     def test_example_config_loads(self):
         improver.load_config(os.path.join(ROOT, "examples", "secondlook.config.example.json"))
