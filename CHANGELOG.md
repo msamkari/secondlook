@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1
+
+- Docs only: the README no longer says the plugin is missing from the marketplace (it is listed), and the 0.1.0 entry is marked released. No code, permission or licence change.
+
+## 0.1.0
 
 - First version: the `improver` agent (tools: Read, Grep, Glob, Write), the `improve` skill and a read-only script that turns `Jobs/secondlook.config.json` into a brief.
 - Check types: `facts_expiry`, `derived_drift`, `rule_slips`, `waste`, `pipeline`, `quality`.
