@@ -15,4 +15,17 @@ Fixes after the first adversarial review (checked by unit tests only; not re-att
 - Names with control or invalid characters are skipped and reported instead of crashing the run; `require` entries are cleaned.
 - Duplicate JSON keys are errors; `project_name`, `title` and `note` must be strings; a missing drift target gives a warning.
 
+Fixes after the second adversarial review (unit tests only; not re-attacked yet):
+
+- A folder that cannot be listed (search or pipeline item) now makes the check `complete: false`, is listed in `incomplete_checks` and is named in a warning. A pipeline item whose folder cannot be listed is reported under `items_unreadable` (with `items_unreadable_count`) instead of "missing files".
+- Links skipped inside the tree (in the project or leading outside) are named in one capped warning; the check stays complete.
+- A result list cut by the row cap (expired, expiring, invalid, items, items_missing_files) makes the check `complete: false`; the counts are unchanged.
+- The default config may not be a link, or sit under a link, that leads outside the project root (one-line error); an explicit `--config` of `improver_external.py` is still allowed.
+- `output_dir` also refuses COM/LPT with superscript digits, CONIN$ and CONOUT$ (any case, with or without extension, trailing dot or space).
+- stdout and stderr use `errors="backslashreplace"`: a lone surrogate in an unknown argument no longer gives a traceback.
+- `--out` of `improver_external.py` refuses a path with a segment that starts with a dot, also after resolving links.
+- README, SKILL and docstring now describe `complete:false`, skipped links and `invalid` facts files as they really behave.
+
+Known limits (new in this round, behaviour unchanged): a project reached through a junction inside the current folder is refused by `improver.py` (use `improver_external.py`); race windows between check and use; cloud placeholder reparse points are read and may trigger a sync; what Claude Code pre-approves for path forms such as `improver.py/../improver_external.py`, shell redirection and `cd x &&` is decided by Claude Code and was judged by reading only; unreadable or oversized facts files are listed under `invalid` and do not make the check incomplete (on purpose).
+
 Known limits: hard links are not detected; one unreadable value can invalidate a whole facts file; config text reaches the agent and only its instructions hold it back; file names are passed as they are on disk (format characters included); the pre-approved command fails when the plugin path contains a space.

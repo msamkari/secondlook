@@ -23,7 +23,7 @@ STEPS
    - derived_drift: modification times are only a hint, and an empty "newer" list does not mean there is no drift. Open each target and its sources and compare concrete values (versions, names, numbers, dates); report real differences and list what must be regenerated or re-uploaded.
    - rule_slips: take each listed rule (and the rules in rules_files) and look for slips in the evidence files and the recent work.
    - waste: repeated failures or rejections, work redone, assets regenerated although they exist, missing usage rows, quota or cost trend.
-   - pipeline: items missing required files or steps, compared with the plan; end with the next 3 actions in priority order.
+   - pipeline: items missing required files or steps, compared with the plan; items listed under `items_unreadable` could not be looked at, so say that and never call them missing files; end with the next 3 actions in priority order.
    - quality: at most max_suggestions concrete suggestions.
    A check's note narrows what to look at.
 3. If previous_report is set, read it and give the status of each of its proposals: done, partly, open or unknown.

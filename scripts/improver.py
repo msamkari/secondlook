@@ -29,6 +29,19 @@ Config keys (unknown keys are errors, so a typo never silently drops a check):
       quality        topics: [text], evidence: [globs], max_suggestions (default 3)
 
 Paths in the config must stay inside the project root. Exit 0 = brief printed, 1 = error.
+
+Links (symlinks, junctions) are never followed. A link skipped while searching is named in one warning and does not make
+the check incomplete. The default config and output_dir may not lead outside the project through a link; --out may not
+contain a segment that starts with a dot (also after resolving links).
+"complete": false on a check means the listing may miss things: a folder could not be read, a search hit its count, entry
+or time limit, a result list was cut by the row cap (the counts stay exact), or a name was skipped as invalid. It is listed
+in incomplete_checks. Facts files that are invalid or too large are listed under "invalid" with a reason; that alone does not
+make the check incomplete.
+
+Known limits: a project reached through a junction inside the current folder is refused by improver.py (use
+improver_external.py); a folder can change between the check and the use (race); cloud placeholder reparse points are read
+and may start a sync; hard links are not detected; one bad value can invalidate a whole facts file; what Claude Code
+pre-approves for path forms or shell redirection around the pre-approved command is decided by Claude Code, not here.
 """
 import argparse
 import datetime as dt

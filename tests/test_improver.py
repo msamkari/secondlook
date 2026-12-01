@@ -535,14 +535,17 @@ class RedTeamR2(Base):
     # RT2-4
     def test_config_through_a_link_leading_outside_is_refused(self):
         outer = os.path.join(self.tmp, "outer")
-        self.put("secondlook.config.json", {"project_name": "FROM_OUTSIDE", "checks": [self.QUALITY]}, base=outer)
+        self.put("secondlook.config.json", {"project_name": "FROM_OUTSIDE", "output_dir": "out", "checks": [self.QUALITY]},
+                 base=outer)
         if not make_dir_link(os.path.join(self.p, "Jobs"), outer):
             self.skipTest("cannot create a link here")
         with self.assertRaises(improver.ConfigError) as cm:
             self.brief()
+        self.assertIn("config leads outside", str(cm.exception))
         self.assertNotIn("\n", str(cm.exception))
         r = self.run_py(SCRIPT, ".")
         self.assertEqual(r.returncode, 1)
+        self.assertIn(b"config leads outside", r.stderr)
         self.assertEqual(r.stdout, b"")
         self.assertNotIn(b"Traceback", r.stderr)
         # an explicit --config (external entry) stays allowed

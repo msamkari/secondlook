@@ -48,7 +48,7 @@ Top-level keys: `project_name`, `language` (default English), `read_first`, `out
 
 Facts files look like `{"facts": [{"id": "x", "date_verified": "2030-01-31", "expires_after_days": 30}]}`. A fact is expired when `date_verified + expires_after_days` is before today.
 
-Unknown and duplicate keys are errors. Paths must stay inside the project; links that lead outside are not followed.
+Unknown and duplicate keys are errors. Paths must stay inside the project. Links (symlinks and junctions) are never followed: a link skipped while searching is named in one warning (the check stays complete), and the default config and `output_dir` may not lead outside the project through a link. `--out` may not contain a path segment that starts with a dot.
 
 ## Scheduling
 
@@ -60,13 +60,17 @@ Point a scheduled task at the project folder with the prompt: *Run the secondloo
 - Project files and the config are untrusted input. The agent is told to treat them as data; that lowers prompt-injection risk, it does not remove it. Do not run it unattended on a project you did not write.
 - The config can name any file inside the project, and the agent reads what it is pointed at. Do not list secrets or private documents.
 - Only the mechanical results are deterministic. Drift, rule slips, waste and quality are model judgement and need your review.
-- Searches are capped (500 files per list, plus a time and entry limit). A check that was cut short is marked `"complete": false` and listed in `incomplete_checks`.
+- Searches are capped (500 files per list, plus a time and entry limit). A check is marked `"complete": false` and listed in `incomplete_checks` when a folder could not be read, a search hit a limit, a result list was cut by the row cap (300 rows; the counts stay exact) or a name was skipped as invalid. Skipped links only produce a warning. Facts files that are invalid or over 2 MB are listed under `invalid` with a reason and do not make the check incomplete.
 - The pre-approved command can list names and read facts anywhere under the folder you start it in. Starting in your home folder means your whole home folder.
 - "Stay inside the project" is an instruction for the agent's `Read` tool too, not a sandbox.
 - Containment is by path: hard links to outside files are not detected.
 - One unreadable value (for example an enormous number) can make a whole facts file invalid.
 - File names are passed to the agent as they are on disk.
 - The pre-approved command does not work if the plugin's install path contains a space.
+- A project reached through a junction inside the current folder (for example a redirected Documents or Dropbox folder) is refused by the pre-approved script; use `improver_external.py`.
+- A folder can change between the check and the use (race windows); a local attacker racing the run is not covered.
+- Cloud placeholder files (OneDrive Files-On-Demand, Dropbox online-only) are read like any file and may make the sync client download them.
+- What Claude Code pre-approves around the command (path forms such as `improver.py/../improver_external.py`, shell redirection, `cd x &&`) is decided by Claude Code, not by this plugin. It was judged by reading only, never tested with a real permission check.
 
 ## Privacy
 
