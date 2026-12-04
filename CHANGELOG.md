@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- Fix: a search that stopped on a folder tree too deep to walk no longer also warns "nothing matches"; the check stays incomplete with "folder tree too deep", and hits found before it stopped are kept.
+- The author name in the manifest is now `Mohammad Samkari` (same URL).
+- No change to permissions, limits, licence or name.
+
 ## 0.1.1
 
 - Docs only: the README no longer says the plugin is missing from the marketplace (it is listed), and the 0.1.0 entry is marked released. No code, permission or licence change.

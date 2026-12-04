@@ -1023,6 +1023,53 @@ class RedTeamR4(Base):
         self.assertEqual(b["incomplete_checks"], [])
         self.assertTrue(any("nothing matches" in w for w in b["warnings"]))
 
+    # 0.1.2
+    def test_a_folder_tree_too_deep_is_incomplete_and_does_not_say_nothing_matches(self):
+        os.makedirs(os.path.join(self.p, "deep"))
+        self.put("deep/top.md")
+        real_scandir = os.scandir
+        top = os.path.join(self.p, "deep")
+
+        class Entry(object):
+            name = "a"
+
+            def __init__(self, parent):
+                self.path = os.path.join(parent, "a")
+
+            def is_dir(self, follow_symlinks=True):
+                return True
+
+        class Chain(object):
+            """The real entries of deep/ (if asked there), then one more folder, without end."""
+
+            def __init__(self, d):
+                self.d = d
+
+            def __enter__(self):
+                real = []
+                if self.d == top:
+                    with real_scandir(top) as it:
+                        real = list(it)
+                return iter(real + [Entry(self.d)])
+
+            def __exit__(self, *x):
+                return False
+
+        def scandir(path="."):
+            d = os.fsdecode(path)
+            return Chain(d) if d == top or d.startswith(top + os.sep) else real_scandir(path)
+
+        self.addCleanup(setattr, os, "scandir", real_scandir)
+        os.scandir = scandir
+        for pattern, hits in (("deep/**/*.zzz", []), ("deep/**/*.md", ["deep/top.md"])):
+            with self.subTest(pattern=pattern):
+                self.config([self.ev(pattern)])
+                b = self.brief()
+                self.assertEqual(b["incomplete_checks"], ["q"])
+                self.assertTrue(any("folder tree too deep" in r for r in b["checks"][0]["incomplete_reasons"]))
+                self.assertFalse(any("nothing matches" in w for w in b["warnings"]), b["warnings"])
+                self.assertEqual(b["checks"][0]["data"]["evidence"], hits)
+
     # RT4-2
     def test_an_entry_that_cannot_be_inspected_in_the_double_star_walk_is_a_gap(self):
         self.put("a.md")

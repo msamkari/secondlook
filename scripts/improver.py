@@ -44,7 +44,8 @@ previous-report folder gives one warning and no incomplete check. The JSON is pr
 fields (incomplete_checks, warnings_not_shown, warnings_summary) first, then previous_report_unknown (true when the
 previous-report folder could not be listed) and incomplete_reasons (check id -> up to 2 reasons of 120 characters, for the
 first 5 incomplete checks; the full reasons stay on each check), so a cut at the end cannot hide them. A search that stopped
-at a limit keeps the hits found before it stopped (up to 500) and does not also warn "nothing matches".
+at a limit or at a folder tree too deep to walk keeps the hits found before it stopped (up to 500) and does not also
+warn "nothing matches".
 
 Known limits: a project reached through a junction inside the current folder is refused by improver.py (use
 improver_external.py); a folder can change between the check and the use (race); cloud placeholder reparse points are read
@@ -193,7 +194,7 @@ class Project:
         self.dropped = 0  # warnings that did not fit
         self.gaps = 0     # times a listing came out incomplete; counted apart from warnings, which can be dropped
         self.linked = set()  # (check, link) pairs already named in a warning
-        self.stopped = False  # the last glob() stopped at a limit
+        self.stopped = False  # the last glob() stopped at a limit or a too deep tree
         self.previous_unknown = False  # the previous-report folder could not be listed
         self.reasons = []    # why the current check is incomplete; kept apart from warnings, which can be dropped
 
@@ -327,6 +328,7 @@ class Project:
                 self.stopped = True
                 self.gap(where, "search stopped at a limit, results are incomplete: %s" % pattern)
             except RecursionError:
+                self.stopped = True
                 self.gap(where, "folder tree too deep: %s" % pattern)
         if links:
             named = ", ".join(self.rel(x) for x in links[:MAX_LINKS_NAMED])
@@ -343,7 +345,7 @@ class Project:
         out = []
         for pat in patterns:
             hits = self.glob(pat, where)
-            if not hits and not self.stopped:  # a search that stopped at a limit did not show that nothing matches
+            if not hits and not self.stopped:  # a search that stopped early did not show that nothing matches
                 self.warn("%s: nothing matches %s" % (where, pat))
             out.extend(self.rel(h) for h in hits)
         out = sorted(set(out))
