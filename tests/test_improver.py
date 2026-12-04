@@ -433,6 +433,19 @@ class RedTeamR2(Base):
                 self.assertTrue(any("could not be read" in w and "locked" in w for w in b["warnings"]))
                 self.assertFalse(any(self.tmp in w for w in b["warnings"]))
 
+    def test_unreadable_folder_with_no_hits_does_not_say_nothing_matches(self):
+        for mid in (False, True):
+            with self.subTest(mid_iteration=mid):
+                self.put("locked/b.zzz")
+                self.config([{"id": "q", "type": "quality", "topics": ["t"], "evidence": ["**/*.zzz", "*.none"]}])
+                self.deny("scandir", os.path.join(self.p, "locked"), mid)
+                b = self.brief()
+                self.assertEqual(b["incomplete_checks"], ["q"])
+                self.assertTrue(any("could not be read" in w for w in b["warnings"]))
+                self.assertFalse(any("nothing matches **/*.zzz" in w for w in b["warnings"]))
+                # the flag is per search: the next pattern, which reads everything it needs, still warns
+                self.assertTrue(any("nothing matches *.none" in w for w in b["warnings"]))
+
     def test_unreadable_folder_below_a_wildcard_segment_is_a_gap(self):
         self.put("items/a/facts.json", {"facts": []})
         self.put("items/b/facts.json", {"facts": []})

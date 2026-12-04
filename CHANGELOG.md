@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a search that met a folder it could not read no longer also warns "nothing matches" (seen on macOS with a very long path); the check stays incomplete with "could not be read".
+
 ## 0.1.2
 
 - Fix: a search that stopped on a folder tree too deep to walk no longer also warns "nothing matches"; the check stays incomplete with "folder tree too deep", and hits found before it stopped are kept.
