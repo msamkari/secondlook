@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Fix: a search that met a folder it could not read no longer also warns "nothing matches" (seen on macOS with a very long path); the check stays incomplete with "could not be read".
+- No change to permissions, limits, licence or name.
 
 ## 0.1.2
 
